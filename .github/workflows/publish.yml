@@ -1,0 +1,109 @@
+name: Publish npm package
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: npm-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
+      state: ${{ steps.pack.outputs.state }}
+      checksum: ${{ steps.pack.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.13.1
+          package-manager-cache: false
+      - name: Assemble and verify the release from this checkout
+        id: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 integrations/release/prepare-inputs.py
+          integrations/package-npm
+          version=$(node -p "require('./integrations/npm/package.json').version")
+          archive="dist/linux-native-computer-use-$version.tgz"
+          integrations/release/scan "$archive"
+          npm install --global --offline --ignore-scripts --no-audit --no-fund \
+            --prefix "$RUNNER_TEMP/npm-test" --cache "$RUNNER_TEMP/empty-cache" "$PWD/$archive"
+          cli="$RUNNER_TEMP/npm-test/bin/linux-native-computer-use"
+          test "$("$cli" --version)" = "$version"
+          "$cli" verify
+          cmp bom.cdx.json "$("$cli" kit-path)/bom.cdx.json"
+          state=$(python3 integrations/release/registry-state.py)
+          checksum=$(sha256sum "$archive" | cut -d' ' -f1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: npm-release
+          path: dist/linux-native-computer-use-*.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: needs.build.outputs.state == 'new'
+    runs-on: ubuntu-24.04
+    environment: npm-production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.13.1
+          package-manager-cache: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: npm-release
+      - name: Publish the verified tarball with OIDC and provenance
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          CHECKSUM: ${{ needs.build.outputs.checksum }}
+        run: |
+          archive="linux-native-computer-use-$VERSION.tgz"
+          echo "$CHECKSUM  $archive" | sha256sum --check --quiet
+          npm publish "./$archive" --ignore-scripts --registry=https://registry.npmjs.org --access public --tag latest --provenance
+
+  tag:
+    needs: [build, publish]
+    if: needs.build.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped') && !cancelled()
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Record the release commit on GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          STATE: ${{ needs.build.outputs.state }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref="tags/v$VERSION"
+          if existing=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/$ref" --jq .object.sha); then
+            if [[ "$STATE" == new ]]; then test "$existing" = "$GITHUB_SHA"; fi
+          else
+            if [[ "$STATE" != new ]]; then
+              echo "Verify the already-published version's provenance before restoring a missing tag." >&2
+              exit 1
+            fi
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/$ref" -f sha="$GITHUB_SHA"
+          fi

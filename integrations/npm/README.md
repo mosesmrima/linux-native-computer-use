@@ -32,3 +32,7 @@ For KDE, desktop-wide opt-in, rollback, recording, system prerequisites, and rec
 ```sh
 less "$(linux-native-computer-use kit-path)/README.md"
 ```
+
+## Source and license
+
+The [GitHub repository](https://github.com/mosesmrima/linux-native-computer-use) contains the source and tests. Original project code is GPL-3.0-or-later. The installed npm package includes LICENSE, THIRD_PARTY.md and bom.cdx.json. The kit contains corresponding sources for the patched compositors and their Debian copyright manifests.

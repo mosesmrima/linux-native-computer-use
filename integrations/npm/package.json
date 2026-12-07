@@ -1,10 +1,36 @@
 {
   "name": "linux-native-computer-use",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Choose one open Wayland window for a Codex turn on supported Debian 13 desktops.",
-  "os": ["linux"],
-  "cpu": ["x64"],
-  "bin": {"linux-native-computer-use": "bin/linux-native-computer-use"},
-  "files": ["bin/", "kit/"],
-  "publishConfig": {"access": "public", "tag": "latest", "registry": "https://registry.npmjs.org/"}
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "bin": {
+    "linux-native-computer-use": "bin/linux-native-computer-use"
+  },
+  "files": [
+    "bin/",
+    "kit/",
+    "LICENSE",
+    "THIRD_PARTY.md",
+    "bom.cdx.json"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "latest",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosesmrima/linux-native-computer-use.git",
+    "directory": "integrations/npm"
+  },
+  "homepage": "https://github.com/mosesmrima/linux-native-computer-use#readme",
+  "bugs": {
+    "url": "https://github.com/mosesmrima/linux-native-computer-use/issues"
+  }
 }

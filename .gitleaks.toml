@@ -1,0 +1,17 @@
+[extend]
+useDefault = true
+
+# Two code expressions in the pinned, unmodified Debian upstream archives.
+[[allowlists]]
+description = "Mutter calculates the UTF-8 length of its password-mask character"
+condition = "AND"
+regexTarget = "line"
+paths = ['''mutter_48\.7\.orig\.tar\.xz!mutter-48\.7/clutter/clutter/pango/clutter-text\.c$''']
+regexes = ['''^\s*password_char_bytes = g_unichar_to_utf8 \(priv->password_char, NULL\);\s*$''']
+
+[[allowlists]]
+description = "KWin QML keyboard navigation points to a neighbouring control"
+condition = "AND"
+regexTarget = "line"
+paths = ['''kwin_6\.3\.6\.orig\.tar\.xz!kwin-6\.3\.6/src/plugins/tileseditor/qml/main\.qml$''']
+regexes = ['''^\s*KeyNavigation\.right: apply2ColumnsVerticalSplit\s*$''']

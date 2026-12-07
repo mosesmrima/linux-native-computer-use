@@ -8,7 +8,7 @@ vercel=$(realpath "$2")
 name=native-wayland-debian13-amd64-experimental2
 output="$root/dist/$name.tar.gz"
 (cd "$source_dir" && sha256sum --check --quiet "$root/integrations/release/debian-sources.sha256")
-(cd "$root/dist" && sha256sum --check --quiet experimental2.sha256)
+(cd "$root/dist" && sha256sum --check --quiet "$root/integrations/release/native-packages.sha256")
 expected=f602cc8c33374a99bdb03d9af3ebe1abc36b0216d18c6914cb780960139cf6f3
 test "$(sha256sum < "$vercel" | cut -d' ' -f1)" = "$expected" || { echo "Unexpected Vercel archive" >&2; exit 1; }
 work=$(mktemp -d "$root/dist/.kit-XXXXXXXX")
@@ -20,7 +20,7 @@ while read -r digest file; do cp "$source_dir/$file" "$kit/source/"; done < "$ro
 cp "$root"/dist/native-window-control-*_0.1~experimental2_amd64.deb "$kit/packages/"
 cp "$vercel" "$kit/vendor/agent-desktop-v1.4.0-x86_64-unknown-linux-gnu.tar.gz"
 cp "$root"/desktop_control/*.py "$kit/project/desktop_control/"
-cp "$root/Makefile" "$kit/project/"
+cp "$root/Makefile" "$root/LICENSE" "$root/THIRD_PARTY.md" "$kit/project/"
 for file in codex-window sky-window install-window launch-codex-wayland nested-gnome package-compositor window-control-session; do
     cp "$root/integrations/$file" "$kit/project/integrations/"
 done
@@ -28,7 +28,9 @@ cp -R "$root/integrations/codex-marketplace" "$root/integrations/licenses" "$kit
 for file in compositor-login compositor-trial release-qualification; do
     cp "$root/docs/$file.md" "$kit/project/docs/"
 done
-(cd "$root" && tar --exclude=__pycache__ --exclude='*.pyc' -cf - native) | (cd "$kit/project" && tar xf -)
+(cd "$root" && git ls-files -z -- native | tar --null -T - -cf -) | (cd "$kit/project" && tar xf -)
+python3 "$root/integrations/release/sbom.py" "$kit" > "$kit/bom.cdx.json"
+cmp "$root/bom.cdx.json" "$kit/bom.cdx.json"
 (cd "$kit" && find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -czf "$work/candidate.tar.gz" -C "$work" "$name"
 mv "$work/candidate.tar.gz" "$output"

@@ -149,3 +149,7 @@ python3 -m desktop_control demo <fixture-pid> --output fixture.png
 Select the fixture window in the GNOME consent dialog, enable remote interaction, and focus the fixture after approving. The demo sends F8 once, checks that the fixture received it, captures one frame and closes the session. Use `--input dbus` to exercise the portal's alternate input transport.
 
 See [verification results](docs/verification.md) for observed behavior and [platform parity](docs/platform-parity.md) for the macOS and Windows capability map, concurrency design, and Linux acceptance tests. The [architecture research brief](https://chatgpt.com/space/page_c05100d47a788191bd2bf8fd47224eb0) covers the wider project.
+
+## License and releases
+
+Original project code is available under [GPL-3.0-or-later](LICENSE). [Third-party notices](THIRD_PARTY.md) describe the bundled components. The [CycloneDX bill of materials](bom.cdx.json) lists the native packages, vendor executable archive, and corresponding source archives shipped on npm. See [Publishing](docs/publishing.md) for the release procedure.

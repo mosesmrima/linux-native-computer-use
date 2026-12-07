@@ -84,3 +84,7 @@ patch -d kwin-source -p1 < project/native/kwin-window-control/kwin-6.3.6.patch
 ```
 
 Build dependencies and the Codex desktop binary are supplied separately. See project/docs/release-qualification.md for tested operations and limitations, project/docs/compositor-trial.md for build guidance, and project/native/kwin-window-control/README.md for KWin plugin build instructions. The checksums detect changed files. This is a locally assembled, unsigned experimental candidate.
+
+## License and inventory
+
+Original project code is GPL-3.0-or-later. Read `project/LICENSE` and `project/THIRD_PARTY.md` for license scope and upstream notices. The CycloneDX inventory in `bom.cdx.json` records hashes for the binaries and source archives in this kit.

@@ -8,7 +8,9 @@ mkdir -p "$root/build"
 stage=$(mktemp -d "$root/build/npm-release.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 cp -R "$root/integrations/npm/." "$stage/"
+cp "$root/LICENSE" "$root/THIRD_PARTY.md" "$root/bom.cdx.json" "$stage/"
 mkdir "$stage/kit"
 tar -xzf "$root/dist/$release.tar.gz" -C "$stage/kit" --strip-components=1
 (cd "$stage/kit" && sha256sum --check --quiet SHA256SUMS)
+cmp "$stage/bom.cdx.json" "$stage/kit/bom.cdx.json"
 (cd "$stage" && npm pack --ignore-scripts --silent --pack-destination "$root/dist")
