@@ -1,12 +1,9 @@
 {
   "name": "linux-native-computer-use",
   "version": "0.2.0",
-  "description": "Let AI agents (Codex, Claude Code, any MCP client) operate one Linux window you choose, in the background, with native consent and revocation.",
+  "description": "Let coding agents (Claude Code, Codex, Gemini CLI, Cursor, Copilot ...) operate one Linux window you choose, in the background, with native consent and revocation.",
   "keywords": [
     "computer-use",
-    "mcp",
-    "mcp-server",
-    "model-context-protocol",
     "codex",
     "claude",
     "ai-agent",
@@ -16,7 +13,11 @@
     "kde",
     "at-spi",
     "accessibility",
-    "desktop-automation"
+    "desktop-automation",
+    "agent-skills",
+    "claude-code",
+    "gemini-cli",
+    "cursor"
   ],
   "os": [
     "linux"

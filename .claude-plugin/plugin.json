@@ -1,0 +1,10 @@
+{
+  "name": "linux-window",
+  "version": "0.2.0",
+  "description": "Operate one Linux desktop window the user chooses (read controls, press buttons, fill fields) in the background, with native consent and revocation.",
+  "author": { "name": "mosesmrima", "url": "https://github.com/mosesmrima" },
+  "homepage": "https://github.com/mosesmrima/linux-native-computer-use#readme",
+  "repository": "https://github.com/mosesmrima/linux-native-computer-use",
+  "license": "GPL-3.0-or-later",
+  "keywords": ["computer-use", "linux", "wayland", "gnome", "kde", "accessibility", "desktop-automation"]
+}

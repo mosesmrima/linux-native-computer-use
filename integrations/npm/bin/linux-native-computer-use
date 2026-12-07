@@ -21,16 +21,17 @@ GNOME_DEB = "packages/native-window-control-gnome_0.1~experimental2_amd64.deb"
 
 EPILOG = """\
 quick start:
-  linux-native-computer-use setup          install the host under ~/.local
-  linux-native-computer-use doctor         check this desktop
-  codex-window --prompt "Use the Calculator to compute 24 times 7"
+  linux-native-computer-use setup            install linux-window / codex-window under ~/.local
+  linux-native-computer-use skills install   teach your agents (Claude Code, Codex, Gemini CLI, Cursor,
+                                             Copilot, opencode, Goose, Amp, Windsurf) to use it
+  linux-native-computer-use doctor           check this desktop
 
-use from any MCP client (Claude Code, Cursor, VS Code, Codex, Goose ...):
-  claude mcp add linux-window -- ~/.local/bin/codex-window mcp
-  linux-native-computer-use mcp-config     print JSON config for other clients
+then ask your agent, e.g. "use the Calculator to compute 24 times 7". Or drive it yourself:
+  linux-window select | observe | press HANDLE | set-text HANDLE TEXT | release
+  codex-window --prompt "..."                 run a dedicated Codex turn on a window you pick
 
 stop access at any time:
-  codex-window stop [SESSION_ID]           or the notification's Stop button
+  linux-window release, codex-window stop [SESSION_ID], or the notification's Stop button
 
 docs:   https://github.com/mosesmrima/linux-native-computer-use#readme
 issues: https://github.com/mosesmrima/linux-native-computer-use/issues
@@ -45,22 +46,17 @@ def entry(prefix):
     return prefix / "bin" / "codex-window"
 
 
-def require_host(prefix, parser):
-    command = entry(prefix)
-    if not command.exists():
-        parser.exit(1, f"{command} is not installed. Run: linux-native-computer-use setup\n")
-    return command
-
-
 def uninstall(prefix):
-    command = entry(prefix)
     root = prefix / INSTALL_DIR
     removed = []
-    if command.is_symlink() and command.resolve().parent.parent == root.resolve():
+    commands = (entry(prefix), prefix / "bin" / "linux-window")
+    ours = [c for c in commands if c.is_symlink() and c.resolve().parent.parent == root.resolve()]
+    for command in commands:
+        if command not in ours and (command.is_symlink() or command.exists()):
+            raise SystemExit(f"{command} was not installed by this package; leaving it in place.")
+    for command in ours:
         command.unlink()
         removed.append(str(command))
-    elif command.is_symlink() or command.exists():
-        raise SystemExit(f"{command} was not installed by this package; leaving it in place.")
     if root.is_dir() and not root.is_symlink() and root.stat().st_uid == os.getuid():
         shutil.rmtree(root)
         removed.append(str(root))
@@ -69,11 +65,85 @@ def uninstall(prefix):
           "rollback first).")
 
 
-def mcp_config(prefix):
-    config = {"mcpServers": {"linux-window": {"command": str(entry(prefix)), "args": ["mcp"]}}}
-    print(json.dumps(config, indent=2))
-    print(f"\nClaude Code:  claude mcp add linux-window -- {entry(prefix)} mcp", file=sys.stderr)
-    print(f"Codex:        codex mcp add linux-window -- {entry(prefix)} mcp", file=sys.stderr)
+SKILL_NAME = "linux-window"
+SKILL_SOURCE = PROJECT / "skills" / SKILL_NAME
+SKILL_TARGETS = {
+    # Read by Codex, Gemini CLI, opencode, Cursor, GitHub Copilot, Goose, Amp and Windsurf.
+    "agents": Path(".agents/skills"),
+    # Claude Code (also read by opencode, Cursor, Copilot in VS Code, Goose and Amp).
+    "claude": Path(".claude/skills"),
+}
+
+
+def skill_dirs(target, project):
+    base = project if project else Path.home()
+    names = SKILL_TARGETS if target == "all" else {target: SKILL_TARGETS[target]}
+    return [base / relative / SKILL_NAME for relative in names.values()]
+
+
+def owned_skill(directory):
+    manifest = directory / "SKILL.md"
+    return manifest.is_file() and f"\nname: {SKILL_NAME}\n" in manifest.read_text()
+
+
+CODEX_RULE_MARKER = "# Installed by linux-native-computer-use"
+
+
+def codex_rule_path():
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "rules" / "linux-window.rules"
+
+
+def codex_rule(action):
+    """Let Codex run linux-window outside its sandbox, which blocks desktop sockets."""
+    path = codex_rule_path()
+    if path.exists() and CODEX_RULE_MARKER not in path.read_text():
+        raise SystemExit(f"{path} exists and was not written by this package; leaving it in place.")
+    if action == "uninstall":
+        if path.exists():
+            path.unlink()
+            print(f"Removed {path}")
+        return
+    if action == "list":
+        print(f"{path}: {'installed' if path.exists() else 'not installed'}")
+        return
+    command = Path.home() / ".local/bin/linux-window"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"""{CODEX_RULE_MARKER}.
+# Codex's sandbox blocks the desktop session bus, so linux-window must run outside it.
+# linux-window still asks the person at the computer to choose the window in a native dialog.
+prefix_rule(
+    pattern = [["linux-window", "{command}"]],
+    decision = "allow",
+    justification = "Operate one window the user picks in a native dialog (linux-native-computer-use).",
+    match = [["linux-window", "observe"], ["{command}", "select"]],
+    not_match = [["linux-windowx"]],
+)
+""")
+    print(f"Installed {path} (Codex may run linux-window outside its sandbox)")
+
+
+def skills(action, target, project, codex=False):
+    for directory in skill_dirs(target, project):
+        if action == "list":
+            state = "installed" if owned_skill(directory) else "not installed"
+            print(f"{directory}: {state}")
+            continue
+        if directory.is_symlink() or (directory.exists() and not owned_skill(directory)):
+            raise SystemExit(f"{directory} exists and is not this skill; leaving it in place.")
+        if directory.exists():
+            shutil.rmtree(directory)
+        if action == "install":
+            shutil.copytree(SKILL_SOURCE, directory)
+            print(f"Installed {directory}")
+        elif action == "uninstall":
+            print(f"Removed {directory}")
+    if codex:
+        codex_rule(action)
+    if action == "install":
+        print("Start a new agent session, then ask it to use a desktop app.")
+        if not codex:
+            print("Codex users: its sandbox blocks desktop access. Allow linux-window with: "
+                  "linux-native-computer-use skills install --codex-rule")
 
 
 def preview(parser):
@@ -101,10 +171,15 @@ def build_parser():
     doctor = commands.add_parser("doctor", help="check prerequisites and explain how to fix problems (read-only)")
     doctor.add_argument("--json", action="store_true", help="machine-readable output for bug reports")
     doctor.add_argument("--prefix", type=Path, default=DEFAULT_PREFIX, help="install prefix used with setup")
-    mcp = commands.add_parser("mcp", help="run the MCP server over stdio (same as: codex-window mcp)")
-    mcp.add_argument("--prefix", type=Path, default=DEFAULT_PREFIX)
-    config = commands.add_parser("mcp-config", help="print MCP client configuration for the installed host")
-    config.add_argument("--prefix", type=Path, default=DEFAULT_PREFIX)
+    skill = commands.add_parser("skills", help="install the agent skill for Claude Code, Codex, Gemini CLI, Cursor ...")
+    skill.add_argument("action", choices=("install", "uninstall", "list"))
+    skill.add_argument("--target", choices=("all", "agents", "claude"), default="all",
+                       help="agents = ~/.agents/skills (Codex, Gemini, Cursor, Copilot, opencode, Goose, Amp, "
+                            "Windsurf); claude = ~/.claude/skills (Claude Code); default: both")
+    skill.add_argument("--project", type=Path, help="install into this project's .agents/ and .claude/ instead of ~")
+    skill.add_argument("--codex-rule", action="store_true",
+                       help="also manage ~/.codex/rules/linux-window.rules so Codex runs linux-window outside its "
+                            "sandbox (needed for Codex; the native window chooser still asks you)")
     remove = commands.add_parser("uninstall", help="remove the per-user host installed by setup")
     remove.add_argument("--prefix", type=Path, default=DEFAULT_PREFIX)
     commands.add_parser("kit-path", help="print the kit directory containing the guide, sources and .debs")
@@ -123,16 +198,17 @@ def main():
     parser = build_parser()
     args = parser.parse_args()
     if args.command == "setup":
-        os.execl(KIT / "install-host", "install-host", str(args.prefix.expanduser().resolve()))
+        subprocess.run([KIT / "install-host", str(args.prefix.expanduser().resolve())], check=True)
+        print("\nNext: linux-native-computer-use skills install   (teach your agents to use linux-window)\n"
+              "      linux-native-computer-use doctor           (check this desktop)")
+        return
     if args.command == "doctor":
         sys.path.insert(0, str(PROJECT))
         from desktop_control.doctor import main as run_doctor
         sys.exit(run_doctor([*(["--json"] if args.json else []), "--prefix", str(args.prefix.expanduser())]))
-    if args.command == "mcp":
-        command = require_host(args.prefix.expanduser(), parser)
-        os.execv(command, [str(command), "mcp"])
-    if args.command == "mcp-config":
-        mcp_config(args.prefix.expanduser())
+    if args.command == "skills":
+        skills(args.action, args.target, args.project.expanduser().resolve() if args.project else None,
+               codex=args.codex_rule)
         return
     if args.command == "uninstall":
         uninstall(args.prefix.expanduser())

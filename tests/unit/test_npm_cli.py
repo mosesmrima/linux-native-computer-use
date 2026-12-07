@@ -19,16 +19,30 @@ def test_version_matches_python_package(cli, root):
 
 def test_help_lists_commands_and_examples(cli):
     text = cli.build_parser().format_help()
-    for command in ("setup", "doctor", "mcp", "mcp-config", "uninstall", "verify", "preview"):
+    for command in ("setup", "doctor", "skills", "uninstall", "verify", "preview"):
         assert command in text
-    assert "claude mcp add" in text
+    assert "linux-window select" in text
 
 
-def test_mcp_config(cli, tmp_path, capsys):
-    cli.mcp_config(tmp_path)
-    config = json.loads(capsys.readouterr().out)
-    server = config["mcpServers"]["linux-window"]
-    assert server == {"command": str(tmp_path / "bin/codex-window"), "args": ["mcp"]}
+def test_skills_install_list_uninstall(cli, tmp_path, capsys, root, monkeypatch):
+    monkeypatch.setattr(cli, "SKILL_SOURCE", root / "skills/linux-window")
+    cli.skills("install", "all", tmp_path)
+    for relative in (".agents/skills/linux-window", ".claude/skills/linux-window"):
+        assert (tmp_path / relative / "SKILL.md").is_file()
+    cli.skills("list", "all", tmp_path)
+    assert capsys.readouterr().out.count(": installed") == 2
+    cli.skills("install", "claude", tmp_path)  # reinstall updates in place
+    cli.skills("uninstall", "all", tmp_path)
+    assert not (tmp_path / ".agents/skills/linux-window").exists()
+
+
+def test_skills_refuse_foreign_directory(cli, tmp_path):
+    foreign = tmp_path / ".claude/skills/linux-window"
+    foreign.mkdir(parents=True)
+    (foreign / "SKILL.md").write_text("---\nname: something-else\n---\n")
+    with pytest.raises(SystemExit):
+        cli.skills("install", "claude", tmp_path)
+    assert "something-else" in (foreign / "SKILL.md").read_text()
 
 
 def test_uninstall_removes_only_owned_files(cli, tmp_path, capsys):
@@ -37,7 +51,9 @@ def test_uninstall_removes_only_owned_files(cli, tmp_path, capsys):
     (release / "codex-window").write_text("")
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin/codex-window").symlink_to(release / "codex-window")
+    (tmp_path / "bin/linux-window").symlink_to(release / "codex-window")
     cli.uninstall(tmp_path)
+    assert not (tmp_path / "bin/linux-window").exists()
     assert not (tmp_path / "bin/codex-window").exists()
     assert not (tmp_path / cli.INSTALL_DIR).exists()
     assert "Removed" in capsys.readouterr().out
@@ -63,3 +79,21 @@ def test_uninstall_refuses_dangling_foreign_symlink(cli, tmp_path):
     with pytest.raises(SystemExit):
         cli.uninstall(tmp_path)
     assert (tmp_path / cli.INSTALL_DIR).exists()
+
+
+def test_codex_rule_install_and_uninstall(cli, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    cli.codex_rule("install")
+    rule = tmp_path / "rules/linux-window.rules"
+    text = rule.read_text()
+    assert cli.CODEX_RULE_MARKER in text and 'decision = "allow"' in text and '"linux-window"' in text
+    cli.codex_rule("uninstall")
+    assert not rule.exists()
+
+
+def test_codex_rule_refuses_foreign_file(cli, tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    (tmp_path / "rules").mkdir()
+    (tmp_path / "rules/linux-window.rules").write_text("prefix_rule(pattern=['x'])\n")
+    with pytest.raises(SystemExit):
+        cli.codex_rule("install")

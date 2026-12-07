@@ -63,8 +63,8 @@ def check_platform(release: dict[str, str] | None = None, machine: str | None = 
     if supported:
         return Check("platform", OK, f"{name} on {machine}")
     return Check("platform", WARN, f"{name} on {machine}",
-                 "Prebuilt compositor packages target Debian 13 amd64. Accessibility mode and the MCP server "
-                 "may still work on other GNOME/KDE desktops with AT-SPI.")
+                 "Prebuilt compositor packages target Debian 13 amd64. Agent commands and accessibility "
+                 "turns may still work on other GNOME/KDE desktops with AT-SPI.")
 
 
 def check_session(env: dict[str, str] | None = None) -> Check:
@@ -77,7 +77,7 @@ def check_session(env: dict[str, str] | None = None) -> Check:
     if kind == "wayland":
         return Check("session", OK, f"Wayland, {desktop}")
     return Check("session", WARN, f"{kind}, {desktop}",
-                 "Accessibility (default) and MCP modes work here. Compositor and visual modes need a "
+                 "Agent commands and accessibility turns work here. Compositor and visual modes need a "
                  "Wayland login.")
 
 
@@ -142,7 +142,7 @@ def check_codex(env: dict[str, str] | None = None) -> list[Check]:
     binary = find_codex(env)
     if binary is None:
         return [Check("codex", WARN, "Codex not found",
-                      "Needed for codex-window --prompt turns. MCP mode works with any MCP client.")]
+                      "Needed for codex-window --prompt turns. linux-window works with any agent.")]
     code, output = _run([binary, "--version"])
     checks = [Check("codex", OK if code == 0 else WARN, f"{binary} {output.splitlines()[0] if output else ''}")]
     home = Path(env.get("CODEX_HOME") or Path(env.get("HOME", str(Path.home()))) / ".codex")

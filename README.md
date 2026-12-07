@@ -6,7 +6,7 @@
 
 **Let an AI agent work in one Linux window you choose, while you keep typing in another.**
 
-You pick the window in a native dialog. The agent reads its controls, presses buttons and fills in fields in the background, without taking your pointer, keyboard focus or clipboard. You can stop it at any moment. Works with **Codex** out of the box and with **any MCP client** (Claude Code, Cursor, VS Code, Goose …).
+You pick the window in a native dialog. The agent reads its controls, presses buttons and fills in fields in the background, without taking your pointer, keyboard focus or clipboard. You can stop it at any moment. Works natively with **any coding agent that can run a shell command**: Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot, opencode, Goose, Amp, Windsurf. A bundled Agent Skill teaches each agent how to use it.
 
 It combines the Linux desktop's own interfaces: AT-SPI accessibility, XDG RemoteDesktop/ScreenCast portals, PipeWire capture and libei input, plus optional patched Mutter/KWin builds that scope pixels and input to a single window.
 
@@ -14,54 +14,58 @@ It combines the Linux desktop's own interfaces: AT-SPI accessibility, XDG Remote
 
 ```sh
 npm install -g linux-native-computer-use
-linux-native-computer-use setup     # installs codex-window under ~/.local
-linux-native-computer-use doctor    # checks this desktop and explains any fixes
+linux-native-computer-use setup            # installs linux-window and codex-window in ~/.local/bin
+linux-native-computer-use skills install   # teaches your agents to use it (add --codex-rule for Codex's sandbox)
+linux-native-computer-use doctor           # checks this desktop and explains any fixes
 ```
 
-**With Codex** (uses your existing Codex sign-in):
+Then ask your agent: *"Use the Calculator to compute 24 × 7."* A chooser opens and you pick the window. The agent then drives it with plain commands ([guide](docs/agents.md)):
 
 ```sh
-gnome-calculator &
+linux-window select          # you pick the window
+linux-window observe         # controls, text and handles as JSON
+linux-window press HANDLE    # or: linux-window set-text HANDLE 'value'
+linux-window release
+```
+
+Or run a dedicated, locked-down Codex turn without an agent session:
+
+```sh
 codex-window --prompt "Use the Calculator buttons to compute 24 times 7 and verify the result."
 ```
 
-**With Claude Code or another MCP client** ([guide](docs/mcp.md)):
-
-```sh
-claude mcp add linux-window -- ~/.local/bin/codex-window mcp
-```
-
-Then ask: *"Select the Calculator window and compute 24 × 7 with its buttons."* A chooser appears; pick the window. Stop access any time with `codex-window stop` or the notification's **Stop** button.
+Stop access any time with `linux-window release`, `codex-window stop`, or the notification's **Stop** button.
 
 ## Modes
 
 | Mode | Command | Needs | Agent can |
 | --- | --- | --- | --- |
-| Accessibility (default) | `codex-window --prompt …` | Any GNOME/KDE desktop with AT-SPI, Wayland or X11 | Read controls, press buttons, replace text fields |
-| MCP server | `codex-window mcp` | Same as above, plus any MCP client | Same tools, driven by your agent of choice |
+| Agent commands | `linux-window select/observe/press/set-text` | Any GNOME/KDE desktop with AT-SPI, Wayland or X11 | Your agent reads controls, presses buttons, replaces text fields |
+| Codex turn (accessibility) | `codex-window --prompt …` | Same, plus a signed-in Codex | A dedicated, locked-down Codex turn does the same |
 | Compositor | `codex-window --compositor --prompt …` | Debian 13 with the bundled patched GNOME 48.7 or KWin 6.3.6, Wayland login | See, click and type in one already-open surface |
 | Visual (Qt) | `codex-window --visual --prompt …` | Qt 6 Widgets app started with `codex-window launch` | Window image, clicks and text |
 | Monitor | `python3 -m desktop_control codex-window --monitor ask …` | XDG portal consent | See a whole monitor and send input to it |
 
 ## Requirements
 
-- Linux x86-64. Prebuilt compositor packages and the nested preview target **Debian 13 (trixie) amd64**; accessibility and MCP modes run on other GNOME/KDE desktops with system Python 3.11+, PyGObject, GTK 4 and AT-SPI.
+- Linux x86-64. Prebuilt compositor packages and the nested preview target **Debian 13 (trixie) amd64**; agent commands and accessibility turns run on other GNOME/KDE desktops with system Python 3.11+, PyGObject, GTK 4 and AT-SPI.
 - `sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-atspi-2.0 gir1.2-gdkpixbuf-2.0`
 - For Codex turns: the Codex desktop app or CLI, signed in.
 
 ## Commands
 
 ```text
-linux-native-computer-use setup | doctor | mcp | mcp-config | uninstall | verify | kit-path | preview | run | codex
+linux-native-computer-use setup | skills install | doctor | uninstall | verify | kit-path | preview | run | codex
+linux-window select [--pid PID] | observe | press HANDLE | set-text HANDLE TEXT | status | sessions | release
 codex-window --prompt TASK [--pid PID] [--compositor | --visual] [--timeout SECONDS]
-codex-window mcp | doctor | stop [SESSION_ID] | launch APP [ARGS] | --version
+codex-window doctor | stop [SESSION_ID] | launch APP [ARGS] | --version
 ```
 
 Every command has `--help`.
 
 ## Documentation
 
-- [MCP server guide](docs/mcp.md) · [Troubleshooting](docs/troubleshooting.md) · [Security model](SECURITY.md)
+- [Agent guide (Claude Code, Codex, Gemini, Cursor …)](docs/agents.md) · [Troubleshooting](docs/troubleshooting.md) · [Security model](SECURITY.md)
 - [npm kit guide](integrations/npm/README.md) · [Compositor login setup](docs/compositor-login.md) · [Compositor trial report](docs/compositor-trial.md)
 - [Release qualification](docs/release-qualification.md) · [Verification results](docs/verification.md) · [Platform parity](docs/platform-parity.md) · [Comparison with Vercel agent-desktop](docs/comparison.md)
 - [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Publishing](docs/publishing.md)

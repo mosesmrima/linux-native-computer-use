@@ -7,9 +7,11 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [0.2.0] - 2026-12-08
 
 ### Added
-- **MCP server**: `codex-window mcp` (also `linux-native-computer-use mcp` and `python3 -m desktop_control mcp`) serves window-scoped tools over stdio to Claude Code, Cursor, VS Code, Codex, Goose and other MCP clients. Tools: `window_select`, `window_status`, `window_observe`, `window_press`, `window_set_text`, `window_release`. The operator still picks the window in the native chooser.
-- **`doctor`**: read-only diagnostics with fixes for the platform, session, Python, GObject introspection, AT-SPI, portal, Codex, the installed host and compositor versions. `--json` output for bug reports. Available as `linux-native-computer-use doctor`, `codex-window doctor` and `python3 -m desktop_control doctor`.
-- npm CLI: `mcp`, `mcp-config` and `uninstall` commands, examples in `--help`.
+- **Native support for any coding agent.** New `linux-window` commands (`select`, `observe`, `press`, `set-text`, `status`, `sessions`, `release`) let Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot, opencode, Goose, Amp, Windsurf or a person drive one operator-approved window from a shell. `select` opens the native chooser. A background session then holds the grant until release, revocation, window close or 30 idle minutes.
+- **Agent Skill** (`skills/linux-window/SKILL.md`), installed by `linux-native-computer-use skills install` into `~/.agents/skills` and `~/.claude/skills`. Also shipped as a Claude Code plugin marketplace (`.claude-plugin/`), a Gemini CLI extension (`gemini-extension.json`), and inside the Codex plugin.
+- **`doctor`**: read-only diagnostics that suggest fixes. Checks the platform, session, Python, GObject introspection, AT-SPI, portal, Codex, the installed host and compositor versions. `--json` output for bug reports. Available as `linux-native-computer-use doctor`, `codex-window doctor` and `python3 -m desktop_control doctor`.
+- `skills install --codex-rule` writes a Codex exec-policy rule so Codex's sandbox lets `linux-window` reach the desktop. `select` now explains when a sandbox blocks the desktop bus instead of failing silently.
+- npm CLI: `skills` and `uninstall` commands, examples in `--help`, next steps after `setup`.
 - `codex-window --version`.
 - Unit test suite (`tests/unit`), CI for lint, ShellCheck, unit tests and package builds on every pull request, Dependabot for Actions.
 - `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue and PR templates, troubleshooting guide.

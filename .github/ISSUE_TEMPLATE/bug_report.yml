@@ -29,8 +29,8 @@ body:
     attributes:
       label: Mode
       options:
-        - Accessibility (codex-window --prompt)
-        - MCP server (codex-window mcp)
+        - Agent commands / skill (linux-window)
+        - Codex turn (codex-window --prompt)
         - Compositor (--compositor)
         - Visual Qt bridge (--visual)
         - Monitor sharing (--monitor)

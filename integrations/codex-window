@@ -15,13 +15,15 @@ sys.path.insert(0, str(release))
 os.environ["DESKTOP_CONTROL_AGENT_DESKTOP"] = str(release / "agent-desktop")
 
 from desktop_control.codex_window import run
+from desktop_control.window_cli import COMMANDS as WINDOW_COMMANDS
 from desktop_control.window_access import stop_window
 
-parser = argparse.ArgumentParser(prog="codex-window", description=__doc__,
+parser = argparse.ArgumentParser(prog=Path(sys.argv[0]).name, description=__doc__,
                                  epilog=("Other commands: codex-window launch APP [ARG ...] starts a Qt Widgets app with the visual bridge; "
-                                         "codex-window stop [SESSION_ID] revokes a turn; codex-window mcp serves the "
-                                         "window tools to any MCP client over stdio; codex-window doctor checks this "
-                                         "desktop; codex-window --version prints the version."))
+                                         "codex-window stop [SESSION_ID] revokes a turn or session; "
+                                         "select/observe/press/set-text/status/release/sessions let any agent harness "
+                                         "drive one approved window from its shell (see linux-window --help); "
+                                         "doctor checks this desktop; --version prints the version."))
 try:
     if sys.argv[1:2] == ["launch"]:
         if len(sys.argv) < 3:
@@ -38,21 +40,15 @@ try:
         os.execvpe(sys.argv[2], sys.argv[2:], env)
     if sys.argv[1:2] in (["--version"], ["-V"]):
         from desktop_control import __version__
-        print(f"codex-window {__version__}")
+        print(f"{parser.prog} {__version__}")
         sys.exit(0)
     if sys.argv[1:2] == ["doctor"]:
         from desktop_control.doctor import main as doctor
         sys.exit(doctor(sys.argv[2:]))
-    if sys.argv[1:2] == ["mcp"]:
-        parser.prog += " mcp"
-        parser.description = ("Serve window-scoped tools to an MCP client (Claude Code, Cursor, VS Code, Codex ...) "
-                              "over stdio. The operator picks the window in a native dialog when the client calls "
-                              "window_select.")
-        parser.epilog = "Example: claude mcp add linux-window -- ~/.local/bin/codex-window mcp"
-        parser.add_argument("--accessibility", choices=("auto", "vercel", "atspi"), default="vercel",
-                            help="Accessibility adapter (default: the bundled Vercel agent-desktop)")
-        from desktop_control.mcp_server import serve
-        sys.exit(serve(accessibility=parser.parse_args(sys.argv[2:]).accessibility))
+    if sys.argv[1:2] and sys.argv[1] in WINDOW_COMMANDS or (
+            parser.prog == "linux-window" and sys.argv[1:2] not in (["doctor"], ["stop"], ["launch"])):
+        from desktop_control.window_cli import main as window_command
+        sys.exit(window_command(sys.argv[1:], prog=parser.prog))
     if sys.argv[1:2] == ["stop"]:
         parser.prog += " stop"
         parser.add_argument("session_id", nargs="?")

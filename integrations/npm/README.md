@@ -1,32 +1,30 @@
 # Linux Native Computer Use
 
-**Let an AI agent work in one Linux window you choose, while you keep typing in another.** You pick the window in a native dialog; the agent reads its controls, presses buttons and fills in fields in the background. Works with Codex and with any MCP client (Claude Code, Cursor, VS Code, Goose …). Stop it any time with `codex-window stop` or the notification's Stop button.
+**Let an AI agent work in one Linux window you choose, while you keep typing in another.** You pick the window in a native dialog; the agent reads its controls, presses buttons and fills in fields in the background. Works natively with any coding agent that runs shell commands (Claude Code, Codex, Gemini CLI, Cursor, Copilot, opencode, Goose, Amp, Windsurf) through a bundled Agent Skill. Stop it any time with `codex-window stop` or the notification's Stop button.
 
 ## Install
 
 ```sh
 npm install -g linux-native-computer-use
-linux-native-computer-use setup     # installs codex-window under ~/.local (no sudo, no install scripts)
-linux-native-computer-use doctor    # checks prerequisites and explains fixes
+linux-native-computer-use setup            # installs linux-window + codex-window in ~/.local/bin (no sudo, no install scripts)
+linux-native-computer-use skills install   # installs the agent skill in ~/.agents/skills and ~/.claude/skills
+linux-native-computer-use doctor           # checks prerequisites and explains fixes
 ```
 
 Needs Linux x86-64 with system Python 3.11+, PyGObject, GTK 4 and AT-SPI (`sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-atspi-2.0 gir1.2-gdkpixbuf-2.0`). Add `~/.local/bin` to your PATH if needed. The patched compositor packages and preview target Debian 13 amd64.
 
-## Use with Codex
+## Use from your agent
+
+Ask your agent, for example *"use the Calculator to compute 24 × 7"*. It follows the skill:
 
 ```sh
-gnome-calculator &
-codex-window --prompt "Use the Calculator buttons to compute 24 times 7 and verify the result."
+linux-window select          # a chooser opens; you pick the window
+linux-window observe         # controls, text and handles as JSON
+linux-window press HANDLE    # or: linux-window set-text HANDLE 'value'
+linux-window release
 ```
 
-## Use with Claude Code or any MCP client
-
-```sh
-claude mcp add linux-window -- ~/.local/bin/codex-window mcp
-linux-native-computer-use mcp-config    # JSON for Claude Desktop, Cursor, VS Code, Goose ...
-```
-
-Tools: `window_select` (you pick the window), `window_observe`, `window_press`, `window_set_text`, `window_status`, `window_release`. [MCP guide](https://github.com/mosesmrima/linux-native-computer-use/blob/main/docs/mcp.md) · [Troubleshooting](https://github.com/mosesmrima/linux-native-computer-use/blob/main/docs/troubleshooting.md)
+Or run a dedicated, locked-down Codex turn: `codex-window --prompt "Use the Calculator buttons to compute 24 times 7"`. [Agent guide](https://github.com/mosesmrima/linux-native-computer-use/blob/main/docs/agents.md) · [Troubleshooting](https://github.com/mosesmrima/linux-native-computer-use/blob/main/docs/troubleshooting.md)
 
 ## Commands
 
@@ -34,7 +32,7 @@ Tools: `window_select` (you pick the window), `window_observe`, `window_press`, 
 | --- | --- |
 | `setup [--prefix DIR]` | Install or update the per-user host |
 | `doctor [--json]` | Read-only diagnostics with fixes |
-| `mcp` / `mcp-config` | Run the MCP server / print client configuration |
+| `skills install\|uninstall\|list [--target agents\|claude] [--project DIR]` | Install the agent skill |
 | `uninstall` | Remove the per-user host |
 | `verify` / `kit-path` | Check the bundled kit / print its location |
 | `preview`, `run`, `codex` | Nested GNOME desktop for trying compositor mode |

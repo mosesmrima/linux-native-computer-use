@@ -28,15 +28,18 @@ def install(prefix, archive, bundle=None, qt_plugin=None):
         raise RuntimeError(f"No pinned Linux build for {arch}")
     root = prefix / "share" / "native-linux-computer-use"
     dest = prefix / "bin" / "codex-window"
+    # Harness-neutral name for the same command (select/observe/press/... from any agent's shell).
+    alias = prefix / "bin" / "linux-window"
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if root.is_symlink() or root.stat().st_uid != os.getuid():
         raise RuntimeError(f"Expected an installation directory owned by this user: {root}")
     root.chmod(0o700)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if (dest.is_symlink() or dest.exists()) and not (
-        dest.is_symlink() and dest.resolve().parent.parent == root.resolve()
-    ):
-        raise RuntimeError(f"Another program already occupies {dest}")
+    for entry in (dest, alias):
+        if (entry.is_symlink() or entry.exists()) and not (
+            entry.is_symlink() and entry.resolve().parent.parent == root.resolve()
+        ):
+            raise RuntimeError(f"Another program already occupies {entry}")
     src = Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory(dir=root) as staging:
         stage = Path(staging)
@@ -91,9 +94,10 @@ def install(prefix, archive, bundle=None, qt_plugin=None):
                 output.flush()
                 os.link(output.name, bundle)
                 bundle.chmod(0o644)
-        link = stage / "entry"
-        link.symlink_to(release / "codex-window")
-        link.replace(dest)
+        for name, entry in (("entry", dest), ("alias", alias)):
+            link = stage / name
+            link.symlink_to(release / "codex-window")
+            link.replace(entry)
     prune(root, keep=release)
     print(dest)
 

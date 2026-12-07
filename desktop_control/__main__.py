@@ -195,10 +195,9 @@ def main():
     doctor_parser = commands.add_parser("doctor", help="Check this desktop's prerequisites (read-only)")
     doctor_parser.add_argument("--json", action="store_true", help="Print machine-readable results")
     doctor_parser.set_defaults(run=None)
-    mcp_parser = commands.add_parser("mcp", help="Serve window-scoped tools to an MCP client over stdio")
-    mcp_parser.add_argument("--accessibility", choices=("auto", "vercel", "atspi"), default="auto",
-                            help="Use Vercel agent-desktop when installed, or choose a backend")
-    mcp_parser.set_defaults(run=None)
+    window_parser = commands.add_parser("window", help="Drive one operator-approved window from a shell")
+    window_parser.add_argument("window_args", nargs=argparse.REMAINDER, help="select, observe, press, ...")
+    window_parser.set_defaults(run=None)
     grant_parser = commands.add_parser("grant", help="Request or verify a retained monitor and input grant")
     grant_parser.add_argument("--verify-only", action="store_true", help="Require an existing token")
     grant_parser.add_argument("--prompt-timeout", type=int, choices=range(1, 301), default=120, metavar="SECONDS")
@@ -220,10 +219,10 @@ def main():
         from .doctor import main as doctor
 
         sys.exit(doctor(["--json"] if args.json else []))
-    if args.command == "mcp":
-        from .mcp_server import serve
+    if args.command == "window":
+        from .window_cli import main as window_command
 
-        sys.exit(serve(accessibility=args.accessibility))
+        sys.exit(window_command(args.window_args, prog="python3 -m desktop_control window"))
     try:
         print(json.dumps(args.run(args), indent=2))
     except (GLib.Error, LookupError, OSError, ValueError, PortalError, RuntimeError) as error:

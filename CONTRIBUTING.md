@@ -6,18 +6,20 @@ Thanks for helping. This project lets AI agents operate **one window the person 
 
 - **Try it and report.** Run `linux-native-computer-use doctor` and open an issue with its `--json` output. Reports from other distributions, desktops and applications are especially useful.
 - **Improve the docs.** Fix anything that confused you. Small PRs are welcome.
-- **Fix bugs or add features.** For larger changes (a new desktop, distribution, adapter or MCP tool), open an issue first so we can agree on the consent and revocation model.
+- **Fix bugs or add features.** For larger changes (a new desktop, distribution, adapter or agent command), open an issue first so we can agree on the consent and revocation model.
 
 ## Repository layout
 
 | Path | What it is |
 | --- | --- |
-| `desktop_control/` | Python host: AT-SPI semantics, portals, PipeWire capture, libei input, Codex App Server client, MCP server, `doctor` |
+| `desktop_control/` | Python host: AT-SPI semantics, portals, PipeWire capture, libei input, Codex App Server client, `linux-window` sessions, `doctor` |
 | `integrations/codex-window` | The installed `codex-window` command |
 | `integrations/install-window` | Per-user installer used by `linux-native-computer-use setup` |
 | `integrations/npm/` | The npm package wrapper (`linux-native-computer-use` CLI) |
 | `integrations/release/` | Release assembly, SBOM, registry checks and secret scan |
-| `integrations/codex-marketplace/` | The local Codex plugin ("Computer (Wayland)") |
+| `skills/linux-window/` | The Agent Skill shipped to every harness (keep the Codex plugin copy identical) |
+| `.claude-plugin/`, `.agents/plugins/`, `gemini-extension.json` | Claude Code, Codex and Gemini CLI plugin manifests |
+| `integrations/codex-marketplace/` | The Codex plugin ("Computer (Wayland)") |
 | `native/` | C/C++ sources and patches for Mutter, KWin, GTK and the Qt bridge. **Pinned release inputs** (see below) |
 | `tests/unit/` | Fast unit tests, no desktop needed |
 | `tests/` (rest) | Integration smoke tests that start disposable GNOME/KDE sessions |
@@ -41,7 +43,7 @@ Run your working copy:
 ```sh
 /usr/bin/python3 -m desktop_control --help
 /usr/bin/python3 -m desktop_control codex-window --prompt "Read the selected window"
-/usr/bin/python3 -m desktop_control mcp          # stdio MCP server
+/usr/bin/python3 -m desktop_control window select # agent commands (linux-window)
 ```
 
 Install your working copy as the user host (replaces `~/.local/bin/codex-window`):
@@ -72,7 +74,7 @@ Changes to real desktop behaviour also need a smoke test on a disposable desktop
 ## Style
 
 - Python 3.11+, standard library first. Type hints on new functions. Keep new lines within 120 columns.
-- Prefer small modules; keep desktop imports (`gi`) out of modules that can be pure, so they stay unit-testable (see `mcp_protocol.py`, `doctor.py`).
+- Prefer small modules; keep desktop imports (`gi`) out of modules that can be pure, so they stay unit-testable (see `window_cli.py`, `doctor.py`).
 - Errors shown to people should say what to do next. Never print window content, credentials or tokens in logs.
 - Shell scripts: POSIX `sh` with `set -eu` unless they need bash.
 

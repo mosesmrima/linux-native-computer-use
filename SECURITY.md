@@ -16,15 +16,16 @@ What a grant allows, in each mode:
 
 | Mode | Who chooses the target | What the model can do | How access ends |
 | --- | --- | --- | --- |
-| Accessibility (`codex-window --prompt`, `codex-window mcp`) | The operator, in a native chooser | Read the window's accessible controls and text, activate buttons, replace editable fields. No pixels, no global input | `codex-window stop`, the notification's Stop action, the window closing, end of the turn, or `window_release` (MCP) |
+| Agent commands (`linux-window`) and accessibility turns (`codex-window --prompt`) | The operator, in a native chooser | Read the window's accessible controls and text, activate buttons, replace editable fields. No pixels, no global input | `codex-window stop`, the notification's Stop action, the window closing, end of the turn, `linux-window release`, or 30 idle minutes |
 | Compositor (`--compositor`) | The operator, in the patched compositor's picker | See, click and type in that one surface, routed by the compositor | The desktop's Stop control, human takeover, `codex-window stop` |
 | Visual Qt bridge (`--visual`) | The operator, then the app's own confirmation dialog | Window image, clicks and text in a bridge-enabled Qt app | `codex-window stop`, the app's Stop menu item |
 | Monitor (`--monitor`) | The operator, in the XDG portal dialog | See the whole shared monitor and send input to the focused app | The portal's Stop Screen Sharing / End action |
 
 Design choices that limit exposure:
 
-- **No silent access.** Nothing is reachable before the operator picks a window. The MCP server never chooses a window on the model's behalf.
+- **No silent access.** Nothing is reachable before the operator picks a window. No command lets an agent choose a window on the operator's behalf.
 - **Scoped engine.** `codex-window` turns run a dedicated Codex App Server with the shell tool, web search, plugins, hooks and ambient MCP servers disabled, and without desktop sockets in its environment.
+- **Private session sockets.** `linux-window` sessions listen on Unix sockets in a 0700 directory under `$XDG_RUNTIME_DIR` and answer only peers running as the same user.
 - **One writer per window.** A per-window lock stops two controllers from editing the same window.
 - **Protected fields.** Password fields are never observed or edited.
 - **Verified downloads.** Bundled and downloaded archives are checked against pinned SHA-256 digests. npm releases are built in GitHub Actions with provenance and scanned for secrets.
