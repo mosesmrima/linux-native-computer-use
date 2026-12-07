@@ -165,3 +165,38 @@ def test_check_desktop_reachable(env):
     bus.listen(1)
     with bus:
         ws.check_desktop_reachable({"DISPLAY": ":0", "XDG_RUNTIME_DIR": env["XDG_RUNTIME_DIR"]})
+
+
+def test_receive_enforces_a_total_deadline():
+    left, right = socket.socketpair(socket.AF_UNIX)
+    with left, right:
+        right.sendall(b'{"op": "obs')  # never finishes the line
+        with pytest.raises(SessionError, match="timed out"):
+            ws._receive(left, deadline_seconds=0.3)
+
+
+def test_receive_reads_one_line_without_waiting_for_eof():
+    left, right = socket.socketpair(socket.AF_UNIX)
+    with left, right:
+        right.sendall(b'{"op": "status", "args": {}}\n')
+        assert ws._receive(left, deadline_seconds=1) == {"op": "status", "args": {}}
+
+
+def test_empty_connections_do_not_keep_a_session_alive(env):
+    grant = FakeGrant()
+    grant.description["session_id"] = "9" * 16
+    thread, result, listener = serve_in_thread(env, grant, idle_seconds=0.6)
+    path = ws.socket_path("9" * 16, env)
+    import time
+
+    end = time.monotonic() + 3
+    while thread.is_alive() and time.monotonic() < end:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+            try:
+                probe.connect(str(path))
+            except OSError:
+                break
+        time.sleep(0.1)
+    thread.join(3)
+    listener.close()
+    assert result.get("reason") == "idle"

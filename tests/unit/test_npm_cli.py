@@ -39,10 +39,10 @@ def test_skills_install_list_uninstall(cli, tmp_path, capsys, root, monkeypatch)
 def test_skills_refuse_foreign_directory(cli, tmp_path):
     foreign = tmp_path / ".claude/skills/linux-window"
     foreign.mkdir(parents=True)
-    (foreign / "SKILL.md").write_text("---\nname: something-else\n---\n")
+    (foreign / "SKILL.md").write_text("---\nname: linux-window\n---\nmy own customised copy\n")
     with pytest.raises(SystemExit):
         cli.skills("install", "claude", tmp_path)
-    assert "something-else" in (foreign / "SKILL.md").read_text()
+    assert "customised" in (foreign / "SKILL.md").read_text()
 
 
 def test_uninstall_removes_only_owned_files(cli, tmp_path, capsys):
@@ -97,3 +97,20 @@ def test_codex_rule_refuses_foreign_file(cli, tmp_path, monkeypatch):
     (tmp_path / "rules/linux-window.rules").write_text("prefix_rule(pattern=['x'])\n")
     with pytest.raises(SystemExit):
         cli.codex_rule("install")
+
+
+def test_uninstall_refuses_unknown_files_in_install_root(cli, tmp_path):
+    root = tmp_path / cli.INSTALL_DIR
+    root.mkdir(parents=True)
+    (root / "important-notes.txt").write_text("keep me")
+    with pytest.raises(SystemExit):
+        cli.uninstall(tmp_path)
+    assert (root / "important-notes.txt").exists()
+
+
+def test_codex_rule_allows_only_window_subcommands(cli, tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    cli.codex_rule("install")
+    text = (tmp_path / "rules/linux-window.rules").read_text()
+    assert '["select", "observe", "press", "set-text", "status", "release", "sessions"]' in text
+    assert '"launch"' not in text.split("not_match")[0]

@@ -28,7 +28,7 @@ Codex runs shell commands in a sandbox that blocks every Unix socket, including 
 linux-native-computer-use skills install --codex-rule
 ```
 
-This writes `~/.codex/rules/linux-window.rules`, an exec-policy `prefix_rule` that allows only `linux-window` (and `~/.local/bin/linux-window`). The window chooser still asks you every time. Remove it with `skills uninstall --codex-rule`. Without the rule, Codex in on-request approval mode can still ask you to approve each unsandboxed `linux-window` call. Other harnesses with optional sandboxes, such as Claude Code's sandbox mode, need the same exception.
+This writes `~/.codex/rules/linux-window.rules`, an exec-policy `prefix_rule` that allows only the window subcommands (`select`, `observe`, `press`, `set-text`, `status`, `release`, `sessions`) of `linux-window` or `~/.local/bin/linux-window`. The `linux-window` name cannot launch programs or start Codex turns. The window chooser still asks you every time. Remove it with `skills uninstall --codex-rule`. Without the rule, Codex in on-request approval mode can still ask you to approve each unsandboxed `linux-window` call. Other harnesses with optional sandboxes, such as Claude Code's sandbox mode, need the same exception.
 
 ### Install through a harness's plugin system instead
 
@@ -56,7 +56,7 @@ linux-window release
 
 Handles are single-use, so the agent must run `observe` again after each action. Password fields are never exposed.
 
-Several agents can each hold their own window at the same time. Each window accepts one controller. Pass `--session ID` or set `LINUX_WINDOW_SESSION` when more than one session is active.
+Sessions belong to your user account, not to one agent: any program running as you can use an active session, just as it could use your desktop directly. Release sessions when you're done; idle ones end after 30 minutes. Several agents can each hold their own window at the same time. Each window accepts one controller. Pass `--session ID` or set `LINUX_WINDOW_SESSION` when more than one session is active.
 
 ## Ending access
 

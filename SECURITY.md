@@ -25,7 +25,7 @@ Design choices that limit exposure:
 
 - **No silent access.** Nothing is reachable before the operator picks a window. No command lets an agent choose a window on the operator's behalf.
 - **Scoped engine.** `codex-window` turns run a dedicated Codex App Server with the shell tool, web search, plugins, hooks and ambient MCP servers disabled, and without desktop sockets in its environment.
-- **Private session sockets.** `linux-window` sessions listen on Unix sockets in a 0700 directory under `$XDG_RUNTIME_DIR` and answer only peers running as the same user.
+- **Private session sockets.** `linux-window` sessions listen on Unix sockets in a 0700 directory under `$XDG_RUNTIME_DIR` and answer only peers running as the same user. Any process of that user can drive an active session, so release sessions when done (idle sessions end after 30 minutes).
 - **One writer per window.** A per-window lock stops two controllers from editing the same window.
 - **Protected fields.** Password fields are never observed or edited.
 - **Verified downloads.** Bundled and downloaded archives are checked against pinned SHA-256 digests. npm releases are built in GitHub Actions with provenance and scanned for secrets.
@@ -34,5 +34,6 @@ Known risks you should weigh:
 
 - **Prompt injection.** Text inside the window reaches the model. A malicious page or document can try to steer it. Prefer windows whose content you trust, and watch the turn.
 - **Data sent to your model provider.** Window text (and images in visual/compositor modes) goes to the model you configured.
+- **Sandbox exceptions.** `skills install --codex-rule` lets Codex run the `linux-window` window subcommands outside its sandbox. That name can't launch programs, and every grant still needs your choice in the chooser.
 - **Monitor mode is broad.** It shares a whole monitor and the foreground seat. Use it only when needed.
 - **Patched compositors** are experimental builds of Mutter and KWin. Install them only if you need compositor mode, and use the session helpers' `rollback` to undo.

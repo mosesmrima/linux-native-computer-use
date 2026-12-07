@@ -29,6 +29,8 @@ ENV_SESSION = "LINUX_WINDOW_SESSION"
 DEFAULT_IDLE_MINUTES = 30
 REQUEST_LIMIT = 1 << 20
 POLL_SECONDS = 0.05
+RECEIVE_SECONDS = 5
+CHOOSER_SECONDS = 600
 OPERATIONS = ("observe", "press", "set_text", "status", "release")
 
 
@@ -191,14 +193,22 @@ def start(pid: int | None = None, *, accessibility: str = "vercel", idle_minutes
         try:
             reply = json.loads(line)
         except ValueError:
-            process.wait(timeout=5)
+            _reap(process)
             diagnostics.seek(0)
             detail = [text for text in diagnostics.read().splitlines() if text.strip()]
             raise SessionError("The window session failed to start" + (f": {detail[-1].strip()}" if detail else "")) from None
     if not reply.get("ok"):
-        process.wait(timeout=5)
+        _reap(process)
         raise SessionError(reply.get("error") or "No window was selected")
     return reply["result"]
+
+
+def _reap(process: subprocess.Popen) -> None:
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
 
 
 def _readline_with_timeout(process: subprocess.Popen, timeout: float) -> str:
@@ -228,7 +238,8 @@ class WindowGrant:
         from .window_access import WindowAccessSession
         from .window_picker import choose_window
 
-        owner, ref = choose_window(pid)
+        # The daemon bounds the chooser itself, in case the agent that asked has gone away.
+        owner, ref = choose_window(pid, timeout=CHOOSER_SECONDS)
         use_vercel = self.accessibility == "vercel" or (self.accessibility == "auto" and bool(agent_desktop_binary()))
         app = application_for_pid(owner, provider=ref.provider)
         self.resources.enter_context(window_writer(ref))
@@ -272,14 +283,25 @@ def _peer_is_us(connection: socket.socket) -> bool:
     return uid == os.getuid()
 
 
-def _receive(connection: socket.socket) -> dict[str, Any]:
-    connection.settimeout(5)
+def _receive(connection: socket.socket, deadline_seconds: float = RECEIVE_SECONDS) -> dict[str, Any]:
+    """Read one newline-terminated request within a total deadline, so slow clients cannot stall us."""
+    deadline = time.monotonic() + deadline_seconds
     data = bytearray()
-    while chunk := connection.recv(65536):
+    while b"\n" not in data:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise SessionError("Request timed out")
+        connection.settimeout(remaining)
+        try:
+            chunk = connection.recv(65536)
+        except TimeoutError as error:
+            raise SessionError("Request timed out") from error
+        if not chunk:
+            break
         data.extend(chunk)
         if len(data) > REQUEST_LIMIT:
             raise SessionError("Request too large")
-    message = json.loads(data)
+    message = json.loads(data.split(b"\n", 1)[0])
     if not isinstance(message, dict) or not isinstance(message.get("args", {}), dict):
         raise SessionError("Malformed request")
     return message
@@ -306,36 +328,42 @@ def serve_grant(grant: WindowGrant, listener: socket.socket, *, idle_seconds: fl
             connection, _ = listener.accept()
             with connection:
                 connection.setblocking(True)
-                last_used = clock()
-                stop = _answer(grant, connection)
+                stop, used = _answer(grant, connection)
+            if used:
+                last_used = clock()  # Only real, authorized operations keep the grant alive.
             if stop:
                 return stop
 
 
-def _answer(grant: WindowGrant, connection: socket.socket) -> str | None:
+def _answer(grant: WindowGrant, connection: socket.socket) -> tuple[str | None, bool]:
+    """Serve one request. Returns (reason to stop or None, whether it was a real operation)."""
     from gi.repository import GLib
 
     from .codex import ToolError
 
-    stop = None
+    stop, used = None, False
     try:
         if not _peer_is_us(connection):
-            return None
+            return None, False
         message = _receive(connection)
         operation = message.get("op")
         if operation == "release":
             reply, stop = {"ok": True, "result": {"released": grant.description.get("session_id")}}, "released"
         else:
             reply = {"ok": True, "result": grant.handle(operation, message.get("args") or {})}
-    except (PermissionError, GLib.Error) as error:
+            used = operation in OPERATIONS
+    except PermissionError as error:
         reply, stop = {"ok": False, "error": f"Window access ended: {error}. Run select again."}, "revoked"
+    except GLib.Error as error:
+        # An unresponsive application: report it but keep the grant; revocation is checked separately.
+        reply = {"ok": False, "error": f"The application did not complete the request: {error.message}"}
     except (SessionError, ToolError, LookupError, ValueError, TypeError, RuntimeError, OSError) as error:
         reply = {"ok": False, "error": str(error)}
     try:
         connection.sendall(json.dumps(reply, ensure_ascii=False).encode())
     except OSError:
         pass  # The client gave up; the grant itself is unaffected.
-    return stop
+    return stop, used
 
 
 def _report(payload: dict[str, Any]) -> None:

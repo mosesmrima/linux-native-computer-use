@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 from tempfile import TemporaryDirectory
 
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -46,23 +47,44 @@ def entry(prefix):
     return prefix / "bin" / "codex-window"
 
 
+def stop_sessions():
+    """Release running linux-window sessions before their code is removed."""
+    sys.path.insert(0, str(PROJECT))
+    try:
+        from desktop_control.window_session import SessionError, active_sessions, request
+    except ImportError:
+        return
+    for session in active_sessions():
+        try:
+            request(session, "release", timeout=5)
+            print(f"Released window session {session}")
+        except (SessionError, OSError):
+            pass
+
+
 def uninstall(prefix):
     root = prefix / INSTALL_DIR
-    removed = []
     commands = (entry(prefix), prefix / "bin" / "linux-window")
     ours = [c for c in commands if c.is_symlink() and c.resolve().parent.parent == root.resolve()]
     for command in commands:
         if command not in ours and (command.is_symlink() or command.exists()):
             raise SystemExit(f"{command} was not installed by this package; leaving it in place.")
+    if root.is_dir() and not root.is_symlink():
+        unexpected = [child.name for child in root.iterdir() if not child.name.startswith(("window-", "tmp"))]
+        if unexpected or root.stat().st_uid != os.getuid():
+            raise SystemExit(f"{root} contains files this package did not create ({', '.join(unexpected[:3])}); "
+                             "leaving it in place.")
+    stop_sessions()
+    removed = []
     for command in ours:
         command.unlink()
         removed.append(str(command))
-    if root.is_dir() and not root.is_symlink() and root.stat().st_uid == os.getuid():
+    if root.is_dir() and not root.is_symlink():
         shutil.rmtree(root)
         removed.append(str(root))
     print("\n".join(["Removed:", *removed]) if removed else "Nothing to remove.")
-    print("Compositor packages, if installed, are managed with apt (run their session helper's "
-          "rollback first).")
+    print("Agent skills and the Codex rule stay until: linux-native-computer-use skills uninstall --codex-rule\n"
+          "Compositor packages, if installed, are managed with apt (run their session helper's rollback first).")
 
 
 SKILL_NAME = "linux-window"
@@ -82,11 +104,12 @@ def skill_dirs(target, project):
 
 
 def owned_skill(directory):
-    manifest = directory / "SKILL.md"
-    return manifest.is_file() and f"\nname: {SKILL_NAME}\n" in manifest.read_text()
+    return (directory / SKILL_MARKER).is_file() and not directory.is_symlink()
 
 
 CODEX_RULE_MARKER = "# Installed by linux-native-computer-use"
+WINDOW_SUBCOMMANDS = ("select", "observe", "press", "set-text", "status", "release", "sessions")
+SKILL_MARKER = ".installed-by-linux-native-computer-use"
 
 
 def codex_rule_path():
@@ -106,17 +129,19 @@ def codex_rule(action):
     if action == "list":
         print(f"{path}: {'installed' if path.exists() else 'not installed'}")
         return
-    command = Path.home() / ".local/bin/linux-window"
+    command = json.dumps(str(Path.home() / ".local/bin/linux-window"))
+    subcommands = json.dumps(list(WINDOW_SUBCOMMANDS))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f"""{CODEX_RULE_MARKER}.
 # Codex's sandbox blocks the desktop session bus, so linux-window must run outside it.
-# linux-window still asks the person at the computer to choose the window in a native dialog.
+# Only the scoped window subcommands are allowed; the person at the computer still
+# chooses the window in a native dialog.
 prefix_rule(
-    pattern = [["linux-window", "{command}"]],
+    pattern = [["linux-window", {command}], {subcommands}],
     decision = "allow",
     justification = "Operate one window the user picks in a native dialog (linux-native-computer-use).",
-    match = [["linux-window", "observe"], ["{command}", "select"]],
-    not_match = [["linux-windowx"]],
+    match = [["linux-window", "observe"], [{command}, "select", "--pid", "1"]],
+    not_match = [["linux-window", "launch", "sh"], ["linux-window"], ["linux-windowx", "observe"]],
 )
 """)
     print(f"Installed {path} (Codex may run linux-window outside its sandbox)")
@@ -125,17 +150,24 @@ prefix_rule(
 def skills(action, target, project, codex=False):
     for directory in skill_dirs(target, project):
         if action == "list":
-            state = "installed" if owned_skill(directory) else "not installed"
-            print(f"{directory}: {state}")
+            print(f"{directory}: {'installed' if owned_skill(directory) else 'not installed'}")
             continue
-        if directory.is_symlink() or (directory.exists() and not owned_skill(directory)):
-            raise SystemExit(f"{directory} exists and is not this skill; leaving it in place.")
-        if directory.exists():
-            shutil.rmtree(directory)
+        if (directory.is_symlink() or directory.exists()) and not owned_skill(directory):
+            raise SystemExit(f"{directory} exists and was not installed by this package; leaving it in place.")
         if action == "install":
-            shutil.copytree(SKILL_SOURCE, directory)
+            directory.parent.mkdir(parents=True, exist_ok=True)
+            staging = Path(tempfile.mkdtemp(prefix=".linux-window-", dir=directory.parent))
+            try:
+                shutil.copytree(SKILL_SOURCE, staging, dirs_exist_ok=True)
+                (staging / SKILL_MARKER).write_text("Managed by `linux-native-computer-use skills`.\n")
+                if directory.exists():
+                    shutil.rmtree(directory)
+                staging.rename(directory)
+            finally:
+                shutil.rmtree(staging, ignore_errors=True)
             print(f"Installed {directory}")
-        elif action == "uninstall":
+        elif directory.exists():
+            shutil.rmtree(directory)
             print(f"Removed {directory}")
     if codex:
         codex_rule(action)

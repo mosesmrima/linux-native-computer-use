@@ -10,7 +10,7 @@ from gi.repository import GLib, Gtk, Pango
 from .semantics import AccessibleRef, Atspi, applications_for_pid, top_level_windows
 
 
-def choose_window(pid=None, *, visual=False):
+def choose_window(pid=None, *, visual=False, timeout=None):
     if not Gtk.init_check():
         raise RuntimeError("A graphical session is required to choose a window")
     Atspi.set_timeout(1000, 2000)
@@ -85,10 +85,22 @@ def choose_window(pid=None, *, visual=False):
     outer.append(cancel)
     window.connect("close-request", lambda _window: loop.quit() or True)
     window.present()
+    expired = []
+
+    def expire():
+        expired.append(True)
+        loop.quit()
+        return GLib.SOURCE_REMOVE
+
+    timer = GLib.timeout_add_seconds(max(1, int(timeout)), expire) if timeout else 0
     try:
         loop.run()
     finally:
+        if timer and not expired:
+            GLib.source_remove(timer)
         window.destroy()
+    if expired and not result:
+        raise RuntimeError("Window selection timed out")
     if not result:
         raise RuntimeError("Window selection cancelled")
     return result[0]
