@@ -11,6 +11,7 @@ tar -xzf "$tmp/scanner.tgz" -C "$tmp" gitleaks
 "$tmp/gitleaks" git --config "$root/.gitleaks.toml" --redact=100 --log-opts=--all "$root"
 mkdir "$tmp/payload"
 tar -xzf "$1" -C "$tmp/payload"
+mkdir -p "$tmp/payload/debian"
 for deb in "$tmp"/payload/package/kit/packages/*.deb; do
     dpkg-deb -x "$deb" "$tmp/payload/debian/$(basename "$deb" .deb)"
 done
