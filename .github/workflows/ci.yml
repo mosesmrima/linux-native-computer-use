@@ -24,7 +24,7 @@ jobs:
         run: |
           set -euo pipefail
           git ls-files -z -- integrations tests | while IFS= read -r -d '' f; do
-            head -1 "$f" | grep -qE '^#!.*\b(sh|bash)\b' && printf '%s\0' "$f"
+            if head -1 "$f" | grep -qE '^#!.*\b(sh|bash)\b'; then printf '%s\0' "$f"; fi
           done | xargs -0 --no-run-if-empty shellcheck -S warning
       - name: Byte-compile every Python entry point
         run: |
