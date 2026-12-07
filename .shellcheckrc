@@ -1,0 +1,2 @@
+# CDPATH= cd -- ... intentionally clears CDPATH for one command.
+disable=SC1007

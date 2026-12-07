@@ -1,0 +1,74 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Ruff
+        run: pipx run ruff==0.17.6 check --output-format github .
+      - name: ShellCheck
+        run: |
+          set -euo pipefail
+          git ls-files -z -- integrations tests | while IFS= read -r -d '' f; do
+            head -1 "$f" | grep -qE '^#!.*\b(sh|bash)\b' && printf '%s\0' "$f"
+          done | xargs -0 --no-run-if-empty shellcheck -S warning
+      - name: Byte-compile every Python entry point
+        run: |
+          python3 -m py_compile desktop_control/*.py integrations/codex-window integrations/install-window \
+            integrations/sky-window integrations/nested-gnome integrations/npm/bin/linux-native-computer-use \
+            integrations/release/*.py
+
+  unit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install PyGObject and pytest from the distribution
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends python3-gi gir1.2-atspi-2.0 gir1.2-gtk-4.0 \
+            python3-pytest python3-pytest-cov
+      - name: Unit tests
+        run: /usr/bin/python3 -m pytest --cov=desktop_control --cov-report=term
+
+  package:
+    # Builds the exact npm tarball a release would publish, then installs it offline.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.13.1
+          package-manager-cache: false
+      - name: Assemble, install offline and verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 integrations/release/prepare-inputs.py
+          integrations/package-npm
+          version=$(node -p "require('./integrations/npm/package.json').version")
+          npm install --global --offline --ignore-scripts --no-audit --no-fund \
+            --prefix "$RUNNER_TEMP/npm-test" --cache "$RUNNER_TEMP/empty-cache" \
+            "$PWD/dist/linux-native-computer-use-$version.tgz"
+          cli="$RUNNER_TEMP/npm-test/bin/linux-native-computer-use"
+          test "$("$cli" --version)" = "$version"
+          "$cli" verify
+          "$cli" --help
+          cmp bom.cdx.json "$("$cli" kit-path)/bom.cdx.json"

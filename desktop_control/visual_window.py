@@ -14,6 +14,13 @@ from pathlib import Path
 MAX_REPLY = 24 * 1024 * 1024
 
 
+
+def _readable(sock, timeout):
+    """Return whether ``sock`` is readable; poll() has no FD_SETSIZE limit unlike select()."""
+    poller = select.poll()
+    poller.register(sock, select.POLLIN | select.POLLHUP | select.POLLERR)
+    return bool(poller.poll(int(timeout * 1000)))
+
 def bridge_path(pid):
     return Path(os.environ["XDG_RUNTIME_DIR"]) / f"native-window-bridge-{pid}.sock"
 
@@ -46,7 +53,7 @@ class VisualWindow:
 
     def require_open(self):
         self.gate.require_open()
-        if self.sock.fileno() < 0 or select.select([self.sock], [], [], 0)[0]:
+        if self.sock.fileno() < 0 or _readable(self.sock, 0):
             # Replies are synchronous. Outside a request readability means closure
             # or unsolicited data, either of which ends the entire window grant.
             self.close()
@@ -62,7 +69,7 @@ class VisualWindow:
                 self.gate.require_open()
                 if time.monotonic() >= deadline:
                     raise TimeoutError("Timed out waiting for the approved window")
-                if not select.select([self.sock], [], [], 0.08)[0]:
+                if not _readable(self.sock, 0.08):
                     continue
                 part = self.sock.recv(65536)
                 if not part:

@@ -1,7 +1,23 @@
 {
   "name": "linux-native-computer-use",
-  "version": "0.1.1",
-  "description": "Choose one open Wayland window for a Codex turn on supported Debian 13 desktops.",
+  "version": "0.2.0",
+  "description": "Let AI agents (Codex, Claude Code, any MCP client) operate one Linux window you choose, in the background, with native consent and revocation.",
+  "keywords": [
+    "computer-use",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "codex",
+    "claude",
+    "ai-agent",
+    "linux",
+    "wayland",
+    "gnome",
+    "kde",
+    "at-spi",
+    "accessibility",
+    "desktop-automation"
+  ],
   "os": [
     "linux"
   ],

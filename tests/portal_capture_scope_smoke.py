@@ -14,7 +14,7 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, Gio, GLib
 
 from desktop_control.capture import CaptureStream
-from desktop_control.portal import DesktopPortal, PortalError, WINDOW
+from desktop_control.portal import DesktopPortal, WINDOW
 from desktop_control.semantics import Atspi, activate_button, application_for_pid, elements
 
 TARGET = "Wayland capture target"

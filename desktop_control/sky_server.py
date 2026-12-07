@@ -1,6 +1,7 @@
 """Opt-in Wayland backend for the packaged Sky Linux desktop transport."""
 
 import argparse
+import collections
 import json
 import math
 import os
@@ -31,6 +32,21 @@ MAX_CACHED_FRAMES = 16
 class SkyTransport:
     def __init__(self, dispatch):
         self.dispatch = dispatch
+        # Requests arrive from a GLib source that can fire again while a request pumps the
+        # same main context (input holds, portal waits). Queue them so replies stay ordered.
+        self.queued = collections.deque()
+        self.busy = False
+
+    def _submit(self, line):
+        self.queued.append(line)
+        if self.busy:
+            return
+        self.busy = True
+        try:
+            while self.queued:
+                self._reply(self.queued.popleft())
+        finally:
+            self.busy = False
 
     def _reply(self, line):
         request_id = None
@@ -41,8 +57,11 @@ class SkyTransport:
                 raise ValueError("Request must have a numeric ID")
             result = self.dispatch(request["command"], request.get("input", {}))
             reply = {"id": request_id, "ok": True, "output": result}
-        except (GLib.Error, ValueError, TypeError, AttributeError, KeyError, OSError, RuntimeError) as error:
+        except (GLib.Error, ValueError, TypeError, AttributeError, LookupError, OSError, RuntimeError) as error:
             reply = {"id": request_id, "ok": False, "error": str(error)}
+        except Exception as error:  # noqa: BLE001 - always answer so the client never hangs
+            print(f"Unexpected Sky request failure: {error!r}", file=sys.stderr, flush=True)
+            reply = {"id": request_id, "ok": False, "error": "Internal error handling the request"}
         print(json.dumps(reply), flush=True)
 
     def run(self):
@@ -58,10 +77,10 @@ class SkyTransport:
                 while (end := pending.find(b"\n")) >= 0:
                     line = bytes(pending[:end])
                     del pending[:end + 1]
-                    self._reply(line)
+                    self._submit(line)
                 return GLib.SOURCE_CONTINUE
             if pending:
-                self._reply(bytes(pending))
+                self._submit(bytes(pending))
             loop.quit()
             return GLib.SOURCE_CONTINUE
 

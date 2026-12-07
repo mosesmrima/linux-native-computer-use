@@ -1,15 +1,43 @@
 # Linux Native Computer Use
 
-Give Codex access to one window you choose while you type in another. This kit targets Debian 13 on x86-64. It includes the local **Computer (Wayland)** Codex plugin, its native host, matched compositor packages and corresponding sources. Install the Codex desktop app separately.
+**Let an AI agent work in one Linux window you choose, while you keep typing in another.** You pick the window in a native dialog; the agent reads its controls, presses buttons and fills in fields in the background. Works with Codex and with any MCP client (Claude Code, Cursor, VS Code, Goose …). Stop it any time with `codex-window stop` or the notification's Stop button.
 
 ## Install
 
 ```sh
 npm install -g linux-native-computer-use
-linux-native-computer-use setup
+linux-native-computer-use setup     # installs codex-window under ~/.local (no sudo, no install scripts)
+linux-native-computer-use doctor    # checks prerequisites and explains fixes
 ```
 
-The npm package has no install scripts. The setup command checks the bundled files and installs the host under `~/.local`. Add `~/.local/bin` to your PATH if needed. GTK, PyGObject and the system desktop dependencies must be installed separately.
+Needs Linux x86-64 with system Python 3.11+, PyGObject, GTK 4 and AT-SPI (`sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-atspi-2.0 gir1.2-gdkpixbuf-2.0`). Add `~/.local/bin` to your PATH if needed. The patched compositor packages and preview target Debian 13 amd64.
+
+## Use with Codex
+
+```sh
+gnome-calculator &
+codex-window --prompt "Use the Calculator buttons to compute 24 times 7 and verify the result."
+```
+
+## Use with Claude Code or any MCP client
+
+```sh
+claude mcp add linux-window -- ~/.local/bin/codex-window mcp
+linux-native-computer-use mcp-config    # JSON for Claude Desktop, Cursor, VS Code, Goose ...
+```
+
+Tools: `window_select` (you pick the window), `window_observe`, `window_press`, `window_set_text`, `window_status`, `window_release`. [MCP guide](https://github.com/mosesmrima/linux-native-computer-use/blob/main/docs/mcp.md) · [Troubleshooting](https://github.com/mosesmrima/linux-native-computer-use/blob/main/docs/troubleshooting.md)
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `setup [--prefix DIR]` | Install or update the per-user host |
+| `doctor [--json]` | Read-only diagnostics with fixes |
+| `mcp` / `mcp-config` | Run the MCP server / print client configuration |
+| `uninstall` | Remove the per-user host |
+| `verify` / `kit-path` | Check the bundled kit / print its location |
+| `preview`, `run`, `codex` | Nested GNOME desktop for trying compositor mode |
 
 ## Try GNOME in a second desktop
 

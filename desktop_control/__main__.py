@@ -149,7 +149,10 @@ def demo(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    from . import __version__
+
+    parser = argparse.ArgumentParser(prog="python3 -m desktop_control", description=__doc__)
+    parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("probe", help="Read portal and accessibility capabilities").set_defaults(run=probe)
     inspect_parser = commands.add_parser("inspect", help="Read the AT-SPI tree for one process")
@@ -164,7 +167,11 @@ def main():
     activate_parser.add_argument("--window", nargs=2, metavar=("PROVIDER", "PATH"), required=True)
     activate_parser.add_argument("--name", required=True, help="The unique button name within the selected window")
     activate_parser.set_defaults(run=activate)
-    from .codex_window import run as run_codex_window
+    def run_codex_window(args):
+        from .codex_window import run
+
+        return run(args)
+
     runner = commands.add_parser("codex-window", help="Run a Codex turn on one exact accessible window")
     runner.add_argument("pid", type=int, nargs="?", help="Limit selection to this application")
     runner.add_argument("--window", nargs=2, metavar=("PROVIDER", "PATH"))
@@ -177,10 +184,21 @@ def main():
     runner.add_argument("--codex", default=str(bundled) if bundled.is_file() else "codex", help="Codex executable on PATH or an absolute path")
     runner.add_argument("--timeout", type=int, default=180, help="Maximum model turn duration in seconds")
     runner.set_defaults(run=run_codex_window)
-    from .window_access import stop_window
+    def stop_window(args):
+        from .window_access import stop_window as stop
+
+        return stop(args.session_id)
+
     stopper = commands.add_parser("stop-window", help="Revoke an active Codex window session")
     stopper.add_argument("session_id", nargs="?", help="Required when multiple sessions are active")
-    stopper.set_defaults(run=lambda args: stop_window(args.session_id))
+    stopper.set_defaults(run=stop_window)
+    doctor_parser = commands.add_parser("doctor", help="Check this desktop's prerequisites (read-only)")
+    doctor_parser.add_argument("--json", action="store_true", help="Print machine-readable results")
+    doctor_parser.set_defaults(run=None)
+    mcp_parser = commands.add_parser("mcp", help="Serve window-scoped tools to an MCP client over stdio")
+    mcp_parser.add_argument("--accessibility", choices=("auto", "vercel", "atspi"), default="auto",
+                            help="Use Vercel agent-desktop when installed, or choose a backend")
+    mcp_parser.set_defaults(run=None)
     grant_parser = commands.add_parser("grant", help="Request or verify a retained monitor and input grant")
     grant_parser.add_argument("--verify-only", action="store_true", help="Require an existing token")
     grant_parser.add_argument("--prompt-timeout", type=int, choices=range(1, 301), default=120, metavar="SECONDS")
@@ -198,6 +216,14 @@ def main():
     demo_parser.add_argument("--prompt-timeout", type=int, choices=range(1, 301), default=120, metavar="SECONDS")
     demo_parser.set_defaults(run=demo)
     args = parser.parse_args()
+    if args.command == "doctor":
+        from .doctor import main as doctor
+
+        sys.exit(doctor(["--json"] if args.json else []))
+    if args.command == "mcp":
+        from .mcp_server import serve
+
+        sys.exit(serve(accessibility=args.accessibility))
     try:
         print(json.dumps(args.run(args), indent=2))
     except (GLib.Error, LookupError, OSError, ValueError, PortalError, RuntimeError) as error:

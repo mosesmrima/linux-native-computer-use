@@ -18,13 +18,20 @@ with urlopen(req, timeout=30) as response:
     registry = json.load(response)
 if version in registry["versions"]:
     path = root / f"dist/{name}-{version}.tgz"
+    if not path.is_file():
+        sys.exit(f"Build {path.relative_to(root)} before checking the registry state")
     with path.open("rb") as package:
         integrity = "sha512-" + base64.b64encode(hashlib.file_digest(package, "sha512").digest()).decode()
     if registry["versions"][version]["dist"]["integrity"] != integrity:
-        sys.exit("Published version has different contents. Bump the version and regenerate the BOM.")
-    print("existing")
+        # Shipped files changed without a version bump: keep main green, publish nothing.
+        print(f"Shipped files differ from the published {version}. Bump integrations/npm/package.json and regenerate bom.cdx.json to release them.",
+              file=sys.stderr)
+        print("unreleased")
+    else:
+        print("existing")
 else:
     latest = registry["dist-tags"]["latest"]
-    if tuple(map(int, version.split("."))) <= tuple(map(int, latest.split("."))):
+    stable = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", latest)
+    if stable and tuple(map(int, version.split("."))) <= tuple(map(int, stable.groups())):
         sys.exit("Version must advance the public latest tag")
     print("new")

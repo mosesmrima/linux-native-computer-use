@@ -21,7 +21,7 @@ def require_lab(directory):
 def show_app(directory):
     import gi
     gi.require_version("Gtk", "4.0")
-    from gi.repository import Gdk, Gtk
+    from gi.repository import Gtk
 
     app = Gtk.Application(application_id="org.example.WindowComparison")
 

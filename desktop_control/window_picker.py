@@ -15,8 +15,15 @@ def choose_window(pid=None, *, visual=False):
         raise RuntimeError("A graphical session is required to choose a window")
     Atspi.set_timeout(1000, 2000)
     desktop = Atspi.get_desktop(0)
-    apps = applications_for_pid(pid) if pid is not None else (
-        desktop.get_child_at_index(i) for i in range(desktop.get_child_count()))
+    if pid is not None:
+        apps = applications_for_pid(pid)
+    else:
+        apps = []
+        for index in range(desktop.get_child_count()):
+            try:
+                apps.append(desktop.get_child_at_index(index))
+            except GLib.Error:
+                continue  # The application exited while the chooser was opening.
     choices = []
     for app in apps:
         try:

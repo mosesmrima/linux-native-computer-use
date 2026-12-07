@@ -46,7 +46,7 @@ def button_point(scope, handle, image_size, client_rect):
     if size != image_size:
         if (client_rect is None or size != client_rect[2:] or
                 not all(0 <= offset and offset + length <= limit
-                        for offset, length, limit in zip(client_rect[:2], size, image_size))):
+                        for offset, length, limit in zip(client_rect[:2], size, image_size, strict=False))):
             raise LookupError(f"Accessible bounds {size} disagree with capture {image_size} and client {client_rect}")
         origin = client_rect[:2]
     rect = node.get_component_iface().get_extents(Atspi.CoordType.WINDOW)

@@ -35,7 +35,7 @@ kwriteconfig6 --file ksplashrc --group KSplash --key Engine none
 kwriteconfig6 --file kwinrc --group Plugins --key windowcontroltrialEnabled --type bool true
 Xvfb :43 -screen 0 1152x780x24 -nolisten tcp >"$HOME/x.log" 2>&1 &
 export DISPLAY=:43
-for i in {1..60}; do xdpyinfo >/dev/null 2>&1 && break; sleep .15; done
+for _ in {1..60}; do xdpyinfo >/dev/null 2>&1 && break; sleep .15; done
 export NATIVE_WINDOW_CONTROL=1
 export LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu/native-window-control/kde
 export QT_PLUGIN_PATH=/usr/lib/x86_64-linux-gnu/native-window-control/kde/plugins

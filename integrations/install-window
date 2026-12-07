@@ -54,7 +54,10 @@ def install(prefix, archive, bundle=None, qt_plugin=None):
         modules.mkdir(parents=True)
         with tarfile.open(archive, "r:gz") as tar:
             # The scoped adapter invokes only this binary's accessibility commands.
-            with tar.extractfile("agent-desktop") as source, (package / "agent-desktop").open("xb") as output:
+            member = tar.extractfile("agent-desktop")
+            if member is None:
+                raise ValueError("The Vercel release archive has no agent-desktop executable")
+            with member as source, (package / "agent-desktop").open("xb") as output:
                 shutil.copyfileobj(source, output)
         (package / "agent-desktop").chmod(0o755)
         if qt_plugin:
@@ -91,7 +94,15 @@ def install(prefix, archive, bundle=None, qt_plugin=None):
         link = stage / "entry"
         link.symlink_to(release / "codex-window")
         link.replace(dest)
+    prune(root, keep=release)
     print(dest)
+
+
+def prune(root, keep):
+    """Remove earlier releases this installer created; the active one stays."""
+    for old in root.glob("window-*"):
+        if old.is_dir() and not old.is_symlink() and old.resolve() != keep.resolve() and old.stat().st_uid == os.getuid():
+            shutil.rmtree(old, ignore_errors=True)
 
 
 if __name__ == "__main__":

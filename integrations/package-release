@@ -16,7 +16,7 @@ trap 'rm -rf -- "$work"' EXIT
 kit="$work/$name"
 mkdir -p "$kit/source" "$kit/vendor" "$kit/packages" "$kit/project/integrations" "$kit/project/docs" "$kit/project/desktop_control"
 cp "$root/integrations/release/install-host" "$root/integrations/release/README.md" "$kit/"
-while read -r digest file; do cp "$source_dir/$file" "$kit/source/"; done < "$root/integrations/release/debian-sources.sha256"
+while read -r _digest file; do cp "$source_dir/$file" "$kit/source/"; done < "$root/integrations/release/debian-sources.sha256"
 cp "$root"/dist/native-window-control-*_0.1~experimental2_amd64.deb "$kit/packages/"
 cp "$vercel" "$kit/vendor/agent-desktop-v1.4.0-x86_64-unknown-linux-gnu.tar.gz"
 cp "$root"/desktop_control/*.py "$kit/project/desktop_control/"

@@ -1,6 +1,6 @@
 {
   "name": "computer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Operate one compositor-approved Wayland window with the local codex-window host.",
   "skills": "./skills/",
   "interface": {

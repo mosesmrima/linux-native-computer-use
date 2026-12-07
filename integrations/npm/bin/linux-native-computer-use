@@ -1,39 +1,142 @@
 #!/usr/bin/python3 -I
-"""Install or run the Debian 13 amd64 Wayland window-control kit."""
+"""Let AI agents operate one Linux window you choose, while you keep working in another."""
 
 import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
 PACKAGE = Path(__file__).resolve().parents[1]
 KIT = PACKAGE / "kit"
-INTEGRATIONS = KIT / "project/integrations"
+PROJECT = KIT / "project"
+INTEGRATIONS = PROJECT / "integrations"
+DEFAULT_PREFIX = Path.home() / ".local"
+INSTALL_DIR = "share/native-linux-computer-use"
+GNOME_REQUIREMENTS = (("gnome-shell", "48.7-0+deb13u2"), ("libmutter-16-0:amd64", "48.7-0+deb13u1"))
+GNOME_DEB = "packages/native-window-control-gnome_0.1~experimental2_amd64.deb"
+
+EPILOG = """\
+quick start:
+  linux-native-computer-use setup          install the host under ~/.local
+  linux-native-computer-use doctor         check this desktop
+  codex-window --prompt "Use the Calculator to compute 24 times 7"
+
+use from any MCP client (Claude Code, Cursor, VS Code, Codex, Goose ...):
+  claude mcp add linux-window -- ~/.local/bin/codex-window mcp
+  linux-native-computer-use mcp-config     print JSON config for other clients
+
+stop access at any time:
+  codex-window stop [SESSION_ID]           or the notification's Stop button
+
+docs:   https://github.com/mosesmrima/linux-native-computer-use#readme
+issues: https://github.com/mosesmrima/linux-native-computer-use/issues
+"""
+
+
+def version():
+    return json.loads((PACKAGE / "package.json").read_text())["version"]
+
+
+def entry(prefix):
+    return prefix / "bin" / "codex-window"
+
+
+def require_host(prefix, parser):
+    command = entry(prefix)
+    if not command.exists():
+        parser.exit(1, f"{command} is not installed. Run: linux-native-computer-use setup\n")
+    return command
+
+
+def uninstall(prefix):
+    command = entry(prefix)
+    root = prefix / INSTALL_DIR
+    removed = []
+    if command.is_symlink() and command.resolve().parent.parent == root.resolve():
+        command.unlink()
+        removed.append(str(command))
+    elif command.is_symlink() or command.exists():
+        raise SystemExit(f"{command} was not installed by this package; leaving it in place.")
+    if root.is_dir() and not root.is_symlink() and root.stat().st_uid == os.getuid():
+        shutil.rmtree(root)
+        removed.append(str(root))
+    print("\n".join(["Removed:", *removed]) if removed else "Nothing to remove.")
+    print("Compositor packages, if installed, are managed with apt (run their session helper's "
+          "rollback first).")
+
+
+def mcp_config(prefix):
+    config = {"mcpServers": {"linux-window": {"command": str(entry(prefix)), "args": ["mcp"]}}}
+    print(json.dumps(config, indent=2))
+    print(f"\nClaude Code:  claude mcp add linux-window -- {entry(prefix)} mcp", file=sys.stderr)
+    print(f"Codex:        codex mcp add linux-window -- {entry(prefix)} mcp", file=sys.stderr)
+
+
+def preview(parser):
+    for package, required in GNOME_REQUIREMENTS:
+        try:
+            found = subprocess.check_output(
+                ["dpkg-query", "-W", "-f=${db:Status-Status} ${Version}", package], text=True,
+                stderr=subprocess.DEVNULL)
+        except subprocess.CalledProcessError:
+            found = "not installed"
+        if found != "installed " + required:
+            parser.exit(1, f"GNOME preview needs {package} {required}. Installed status: {found}\n")
+    with TemporaryDirectory(prefix="wayland-preview-") as directory:
+        subprocess.run(["dpkg-deb", "-x", KIT / GNOME_DEB, directory], check=True)
+        subprocess.run([INTEGRATIONS / "nested-gnome", "start", "--package-root", directory], check=True)
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(prog="linux-native-computer-use", description=__doc__, epilog=EPILOG,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--version", action="version", version=version())
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    setup = commands.add_parser("setup", help="install or update the per-user host (codex-window) from this package")
+    setup.add_argument("--prefix", type=Path, default=DEFAULT_PREFIX, help="install prefix (default: ~/.local)")
+    doctor = commands.add_parser("doctor", help="check prerequisites and explain how to fix problems (read-only)")
+    doctor.add_argument("--json", action="store_true", help="machine-readable output for bug reports")
+    doctor.add_argument("--prefix", type=Path, default=DEFAULT_PREFIX, help="install prefix used with setup")
+    mcp = commands.add_parser("mcp", help="run the MCP server over stdio (same as: codex-window mcp)")
+    mcp.add_argument("--prefix", type=Path, default=DEFAULT_PREFIX)
+    config = commands.add_parser("mcp-config", help="print MCP client configuration for the installed host")
+    config.add_argument("--prefix", type=Path, default=DEFAULT_PREFIX)
+    remove = commands.add_parser("uninstall", help="remove the per-user host installed by setup")
+    remove.add_argument("--prefix", type=Path, default=DEFAULT_PREFIX)
+    commands.add_parser("kit-path", help="print the kit directory containing the guide, sources and .debs")
+    commands.add_parser("verify", help="check every kit file against the release manifest")
+    commands.add_parser("preview", help="start a nested GNOME desktop (needs the matching GNOME/Mutter revisions)")
+    run = commands.add_parser("run", help="open an app in a running preview")
+    run.add_argument("session", help="session directory printed by preview")
+    run.add_argument("app", nargs=argparse.REMAINDER, help="command to run")
+    codex = commands.add_parser("codex", help="launch the separate Codex profile in a running preview")
+    codex.add_argument("session", help="session directory printed by preview")
+    codex.add_argument("options", nargs=argparse.REMAINDER)
+    return parser
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    version = json.loads((PACKAGE / "package.json").read_text())["version"]
-    parser.add_argument("--version", action="version", version=version)
-    commands = parser.add_subparsers(dest="command", required=True)
-    setup = commands.add_parser("setup", help="install the per-user host from the bundled files")
-    setup.add_argument("--prefix", type=Path, default=Path.home() / ".local")
-    commands.add_parser("kit-path", help="print the installed kit directory containing the guide, sources and .debs")
-    commands.add_parser("verify", help="check every kit file against the release manifest")
-    commands.add_parser("preview", help="start a second GNOME desktop on the supported GNOME/Mutter revisions")
-    run = commands.add_parser("run", help="open an app in a running preview")
-    run.add_argument("session")
-    run.add_argument("app", nargs=argparse.REMAINDER)
-    codex = commands.add_parser("codex", help="launch the separate Codex profile in a running preview")
-    codex.add_argument("session")
-    codex.add_argument("options", nargs=argparse.REMAINDER)
+    parser = build_parser()
     args = parser.parse_args()
-
     if args.command == "setup":
-        os.execl(KIT / "install-host", "install-host", str(args.prefix.resolve()))
+        os.execl(KIT / "install-host", "install-host", str(args.prefix.expanduser().resolve()))
+    if args.command == "doctor":
+        sys.path.insert(0, str(PROJECT))
+        from desktop_control.doctor import main as run_doctor
+        sys.exit(run_doctor([*(["--json"] if args.json else []), "--prefix", str(args.prefix.expanduser())]))
+    if args.command == "mcp":
+        command = require_host(args.prefix.expanduser(), parser)
+        os.execv(command, [str(command), "mcp"])
+    if args.command == "mcp-config":
+        mcp_config(args.prefix.expanduser())
+        return
+    if args.command == "uninstall":
+        uninstall(args.prefix.expanduser())
+        return
     if args.command == "kit-path":
         print(KIT)
         return
@@ -41,19 +144,10 @@ def main():
         subprocess.run(["sha256sum", "--check", "--quiet", "SHA256SUMS"], cwd=KIT, check=True)
         print("Kit checksums verified.")
         return
-
-    nested = INTEGRATIONS / "nested-gnome"
     if args.command == "preview":
-        for package, required in (("gnome-shell", "48.7-0+deb13u2"), ("libmutter-16-0:amd64", "48.7-0+deb13u1")):
-            found = subprocess.check_output(
-                ["dpkg-query", "-W", "-f=${db:Status-Status} ${Version}", package], text=True)
-            if found != "installed " + required:
-                parser.exit(1, f"GNOME preview needs {package} {required}. Installed status: {found}\n")
-        deb = KIT / "packages/native-window-control-gnome_0.1~experimental2_amd64.deb"
-        with TemporaryDirectory(prefix="wayland-preview-") as directory:
-            subprocess.run(["dpkg-deb", "-x", deb, directory], check=True)
-            subprocess.run([nested, "start", "--package-root", directory], check=True)
+        preview(parser)
         return
+    nested = INTEGRATIONS / "nested-gnome"
     if args.command == "run":
         if not args.app:
             parser.error("run requires an application command")

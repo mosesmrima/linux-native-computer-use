@@ -18,7 +18,10 @@ from desktop_control.codex_window import run
 from desktop_control.window_access import stop_window
 
 parser = argparse.ArgumentParser(prog="codex-window", description=__doc__,
-                                 epilog="Start a supported Qt Widgets app with codex-window launch APP [ARG ...]. Revoke a turn with codex-window stop [SESSION_ID].")
+                                 epilog=("Other commands: codex-window launch APP [ARG ...] starts a Qt Widgets app with the visual bridge; "
+                                         "codex-window stop [SESSION_ID] revokes a turn; codex-window mcp serves the "
+                                         "window tools to any MCP client over stdio; codex-window doctor checks this "
+                                         "desktop; codex-window --version prints the version."))
 try:
     if sys.argv[1:2] == ["launch"]:
         if len(sys.argv) < 3:
@@ -33,6 +36,23 @@ try:
         plugins = [s for s in env.get("QT_QPA_GENERIC_PLUGINS", "").split(",") if s and s != "native-window-bridge"]
         env["QT_QPA_GENERIC_PLUGINS"] = ",".join([*plugins, "native-window-bridge"])
         os.execvpe(sys.argv[2], sys.argv[2:], env)
+    if sys.argv[1:2] in (["--version"], ["-V"]):
+        from desktop_control import __version__
+        print(f"codex-window {__version__}")
+        sys.exit(0)
+    if sys.argv[1:2] == ["doctor"]:
+        from desktop_control.doctor import main as doctor
+        sys.exit(doctor(sys.argv[2:]))
+    if sys.argv[1:2] == ["mcp"]:
+        parser.prog += " mcp"
+        parser.description = ("Serve window-scoped tools to an MCP client (Claude Code, Cursor, VS Code, Codex ...) "
+                              "over stdio. The operator picks the window in a native dialog when the client calls "
+                              "window_select.")
+        parser.epilog = "Example: claude mcp add linux-window -- ~/.local/bin/codex-window mcp"
+        parser.add_argument("--accessibility", choices=("auto", "vercel", "atspi"), default="vercel",
+                            help="Accessibility adapter (default: the bundled Vercel agent-desktop)")
+        from desktop_control.mcp_server import serve
+        sys.exit(serve(accessibility=parser.parse_args(sys.argv[2:]).accessibility))
     if sys.argv[1:2] == ["stop"]:
         parser.prog += " stop"
         parser.add_argument("session_id", nargs="?")
