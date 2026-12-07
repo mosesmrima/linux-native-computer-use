@@ -231,6 +231,7 @@ def main():
     except BlockingIOError:
         notify(env, "Window test", "A recording is already active.")
         return
+    os.umask(0o077)
     output = suggested_output(lab) if args.mode == "record-test" else args.output.absolute()
     if output.exists():
         raise FileExistsError(output)
