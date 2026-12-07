@@ -1,0 +1,72 @@
+#!/usr/bin/python3 -I
+"""Install or run the Debian 13 amd64 Wayland window-control kit."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+PACKAGE = Path(__file__).resolve().parents[1]
+KIT = PACKAGE / "kit"
+INTEGRATIONS = KIT / "project/integrations"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    version = json.loads((PACKAGE / "package.json").read_text())["version"]
+    parser.add_argument("--version", action="version", version=version)
+    commands = parser.add_subparsers(dest="command", required=True)
+    setup = commands.add_parser("setup", help="install the per-user host from the bundled files")
+    setup.add_argument("--prefix", type=Path, default=Path.home() / ".local")
+    commands.add_parser("kit-path", help="print the installed kit directory containing the guide, sources and .debs")
+    commands.add_parser("verify", help="check every kit file against the release manifest")
+    commands.add_parser("preview", help="start a second GNOME desktop on the supported GNOME/Mutter revisions")
+    run = commands.add_parser("run", help="open an app in a running preview")
+    run.add_argument("session")
+    run.add_argument("app", nargs=argparse.REMAINDER)
+    codex = commands.add_parser("codex", help="launch the separate Codex profile in a running preview")
+    codex.add_argument("session")
+    codex.add_argument("options", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+
+    if args.command == "setup":
+        os.execl(KIT / "install-host", "install-host", str(args.prefix.resolve()))
+    if args.command == "kit-path":
+        print(KIT)
+        return
+    if args.command == "verify":
+        subprocess.run(["sha256sum", "--check", "--quiet", "SHA256SUMS"], cwd=KIT, check=True)
+        print("Kit checksums verified.")
+        return
+
+    nested = INTEGRATIONS / "nested-gnome"
+    if args.command == "preview":
+        for package, required in (("gnome-shell", "48.7-0+deb13u2"), ("libmutter-16-0:amd64", "48.7-0+deb13u1")):
+            found = subprocess.check_output(
+                ["dpkg-query", "-W", "-f=${db:Status-Status} ${Version}", package], text=True)
+            if found != "installed " + required:
+                parser.exit(1, f"GNOME preview needs {package} {required}. Installed status: {found}\n")
+        deb = KIT / "packages/native-window-control-gnome_0.1~experimental2_amd64.deb"
+        with TemporaryDirectory(prefix="wayland-preview-") as directory:
+            subprocess.run(["dpkg-deb", "-x", deb, directory], check=True)
+            subprocess.run([nested, "start", "--package-root", directory], check=True)
+        return
+    if args.command == "run":
+        if not args.app:
+            parser.error("run requires an application command")
+        app = args.app
+    else:
+        app = [str(INTEGRATIONS / "launch-codex-wayland"), *args.options]
+    os.execv(nested, [str(nested), "run", args.session, *app])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        sys.exit(str(exc))

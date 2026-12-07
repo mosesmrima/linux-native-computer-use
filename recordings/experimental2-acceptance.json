@@ -1,0 +1,38 @@
+{
+  "gnome": {
+    "vscode": {
+      "foreground_characters": 284,
+      "saved_file_bytes": 39,
+      "saved_file_sha256": "a087cf5f71694087f4390fa87deeb268c9f704023282bb182d69d1e7278d17b0",
+      "controller": "signed-in Codex App Server"
+    },
+    "electron": {
+      "foreground_characters": 76,
+      "field": "café Ελληνικά Nairobi ☃ X!",
+      "draft": "unsaved draft",
+      "controller": "scripted Codex App Server test"
+    },
+    "two_agents": {
+      "foreground_characters": 19,
+      "controller": "two independent native clients"
+    }
+  },
+  "kde": {
+    "vscode": {
+      "foreground_characters": 520,
+      "saved_file_bytes": 39,
+      "saved_file_sha256": "a087cf5f71694087f4390fa87deeb268c9f704023282bb182d69d1e7278d17b0",
+      "controller": "signed-in Codex App Server"
+    },
+    "electron": {
+      "foreground_characters": 120,
+      "field": "café Ελληνικά Nairobi ☃ X!",
+      "draft": "unsaved draft",
+      "controller": "scripted Codex App Server test"
+    },
+    "two_agents": {
+      "foreground_characters": 66,
+      "controller": "two independent native clients"
+    }
+  }
+}

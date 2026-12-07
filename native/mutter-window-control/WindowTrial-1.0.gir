@@ -1,0 +1,68 @@
+<?xml version="1.0"?>
+<repository version="1.2" xmlns="http://www.gtk.org/introspection/core/1.0"
+ xmlns:c="http://www.gtk.org/introspection/c/1.0" xmlns:glib="http://www.gtk.org/introspection/glib/1.0">
+ <include name="Meta" version="16"/>
+ <namespace name="WindowTrial" version="1.0" shared-library="libmutter-16.so.0" c:identifier-prefixes="MetaTrial" c:symbol-prefixes="meta_trial">
+  <function name="active" c:identifier="meta_trial_active">
+   <return-value transfer-ownership="none"><type name="gboolean" c:type="gboolean"/></return-value>
+   <parameters><parameter name="window" transfer-ownership="none"><type name="Meta.Window" c:type="MetaWindow*"/></parameter></parameters>
+  </function>
+  <function name="can_input" c:identifier="meta_trial_can_input">
+   <return-value transfer-ownership="none"><type name="gboolean" c:type="gboolean"/></return-value>
+   <parameters><parameter name="window" transfer-ownership="none"><type name="Meta.Window" c:type="MetaWindow*"/></parameter></parameters>
+  </function>
+  <function name="accessible_ref" c:identifier="meta_trial_accessible_ref">
+   <return-value transfer-ownership="full" nullable="1"><type name="GLib.Variant" c:type="GVariant*"/></return-value>
+   <parameters><parameter name="window" transfer-ownership="none"><type name="Meta.Window" c:type="MetaWindow*"/></parameter></parameters>
+  </function>
+  <function name="begin" c:identifier="meta_trial_begin">
+   <return-value transfer-ownership="none"><type name="gboolean" c:type="gboolean"/></return-value>
+   <parameters><parameter name="window" transfer-ownership="none"><type name="Meta.Window" c:type="MetaWindow*"/></parameter></parameters>
+  </function>
+  <function name="capture" c:identifier="meta_trial_capture">
+   <return-value transfer-ownership="full" nullable="1"><type name="utf8" c:type="char*"/></return-value>
+   <parameters><parameter name="window" transfer-ownership="none"><type name="Meta.Window" c:type="MetaWindow*"/></parameter></parameters>
+  </function>
+  <function name="click" c:identifier="meta_trial_click">
+   <return-value transfer-ownership="none"><type name="gboolean" c:type="gboolean"/></return-value>
+   <parameters><parameter name="window" transfer-ownership="none"><type name="Meta.Window" c:type="MetaWindow*"/></parameter>
+    <parameter name="x" transfer-ownership="none"><type name="gint" c:type="int"/></parameter>
+    <parameter name="y" transfer-ownership="none"><type name="gint" c:type="int"/></parameter></parameters>
+  </function>
+  <function name="scroll" c:identifier="meta_trial_scroll">
+   <return-value transfer-ownership="none"><type name="gboolean" c:type="gboolean"/></return-value>
+   <parameters><parameter name="window" transfer-ownership="none"><type name="Meta.Window" c:type="MetaWindow*"/></parameter>
+    <parameter name="x" transfer-ownership="none"><type name="gint" c:type="int"/></parameter>
+    <parameter name="y" transfer-ownership="none"><type name="gint" c:type="int"/></parameter>
+    <parameter name="dx" transfer-ownership="none"><type name="gint" c:type="int"/></parameter>
+    <parameter name="dy" transfer-ownership="none"><type name="gint" c:type="int"/></parameter></parameters>
+  </function>
+  <function name="drag" c:identifier="meta_trial_drag">
+   <return-value transfer-ownership="none"><type name="gboolean" c:type="gboolean"/></return-value>
+   <parameters><parameter name="window" transfer-ownership="none"><type name="Meta.Window" c:type="MetaWindow*"/></parameter>
+    <parameter name="x1" transfer-ownership="none"><type name="gint" c:type="int"/></parameter>
+    <parameter name="y1" transfer-ownership="none"><type name="gint" c:type="int"/></parameter>
+    <parameter name="x2" transfer-ownership="none"><type name="gint" c:type="int"/></parameter>
+    <parameter name="y2" transfer-ownership="none"><type name="gint" c:type="int"/></parameter></parameters>
+  </function>
+  <function name="type_text" c:identifier="meta_trial_type">
+   <return-value transfer-ownership="none"><type name="gboolean" c:type="gboolean"/></return-value>
+   <parameters><parameter name="window" transfer-ownership="none"><type name="Meta.Window" c:type="MetaWindow*"/></parameter>
+    <parameter name="text" transfer-ownership="none"><type name="utf8" c:type="const char*"/></parameter></parameters>
+  </function>
+  <function name="unicode" c:identifier="meta_trial_unicode">
+   <return-value transfer-ownership="none"><type name="gboolean" c:type="gboolean"/></return-value>
+   <parameters><parameter name="window" transfer-ownership="none"><type name="Meta.Window" c:type="MetaWindow*"/></parameter>
+    <parameter name="text" transfer-ownership="none"><type name="utf8" c:type="const char*"/></parameter></parameters>
+  </function>
+  <function name="key" c:identifier="meta_trial_key">
+   <return-value transfer-ownership="none"><type name="gboolean" c:type="gboolean"/></return-value>
+   <parameters><parameter name="window" transfer-ownership="none"><type name="Meta.Window" c:type="MetaWindow*"/></parameter>
+    <parameter name="name" transfer-ownership="none"><type name="utf8" c:type="const char*"/></parameter></parameters>
+  </function>
+  <function name="stop" c:identifier="meta_trial_stop">
+   <return-value transfer-ownership="none"><type name="none" c:type="void"/></return-value>
+   <parameters><parameter name="window" transfer-ownership="none"><type name="Meta.Window" c:type="MetaWindow*"/></parameter></parameters>
+  </function>
+ </namespace>
+</repository>

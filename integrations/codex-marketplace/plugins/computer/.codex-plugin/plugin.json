@@ -1,0 +1,14 @@
+{
+  "name": "computer",
+  "version": "0.1.0",
+  "description": "Operate one compositor-approved Wayland window with the local codex-window host.",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Computer (Wayland)",
+    "shortDescription": "Pick an open Linux window for a scoped Codex turn.",
+    "longDescription": "Independent experimental Linux integration. The desktop picker grants access to one window in a session running the matching patched compositor.",
+    "developerName": "Native Wayland",
+    "category": "Productivity",
+    "defaultPrompt": ["Work in an open window I choose."]
+  }
+}

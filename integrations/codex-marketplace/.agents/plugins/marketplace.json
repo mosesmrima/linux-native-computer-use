@@ -1,0 +1,12 @@
+{
+  "name": "native-wayland",
+  "interface": {"displayName": "Native Wayland"},
+  "plugins": [
+    {
+      "name": "computer",
+      "source": {"source": "local", "path": "./plugins/computer"},
+      "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+      "category": "Productivity"
+    }
+  ]
+}

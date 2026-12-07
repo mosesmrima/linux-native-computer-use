@@ -1,0 +1,7 @@
+{
+  "uuid": "gnome-window-binding@native-desktop-control",
+  "name": "Native Desktop Control Window Binding Lab",
+  "description": "Expose compositor window identity in the private headless test only",
+  "shell-version": ["48"],
+  "version": 1
+}

@@ -1,0 +1,206 @@
+--- a/gdk/wayland/protocol/gtk-shell.xml
++++ b/gdk/wayland/protocol/gtk-shell.xml
+@@ -1,6 +1,6 @@
+ <protocol name="gtk">
+ 
+-  <interface name="gtk_shell1" version="6">
++  <interface name="gtk_shell1" version="7">
+     <description summary="gtk specific extensions">
+       gtk_shell is a protocol extension providing additional features for
+       clients implementing it.
+@@ -33,9 +33,11 @@
+     <request name="notify_launch" since="3">
+       <arg name="startup_id" type="string"/>
+     </request>
++
++    <!-- Version 6 does not add new API, but asserts that surface offsets are implemented -->
+   </interface>
+ 
+-  <interface name="gtk_surface1" version="6">
++  <interface name="gtk_surface1" version="7">
+     <request name="set_dbus_properties">
+       <arg name="application_id" type="string" allow-null="true"/>
+       <arg name="app_menu_path" type="string" allow-null="true"/>
+@@ -102,6 +104,13 @@
+       <arg name="seat" type="object" interface="wl_seat"/>
+       <arg name="gesture" type="uint" enum="gesture"/>
+     </request>
++
++    <!-- Version 6 does not add new API, but asserts that surface offsets are implemented -->
++
++    <request name="set_a11y_properties" since="7">
++      <arg name="a11y_dbus_name" type="string" />
++      <arg name="toplevel_object_path" type="string" />
++    </request>
+   </interface>
+ 
+ </protocol>
+--- a/gdk/wayland/gdkdisplay-wayland.c
++++ b/gdk/wayland/gdkdisplay-wayland.c
+@@ -93,7 +93,7 @@
+ 
+ #define MIN_SYSTEM_BELL_DELAY_MS 20
+ 
+-#define GTK_SHELL1_VERSION       6
++#define GTK_SHELL1_VERSION       7
+ #define OUTPUT_VERSION_WITH_DONE 2
+ #define NO_XDG_OUTPUT_DONE_SINCE_VERSION 3
+ #define OUTPUT_VERSION           3
+--- a/gdk/wayland/gdktoplevel-wayland.c
++++ b/gdk/wayland/gdktoplevel-wayland.c
+@@ -121,6 +121,12 @@
+     char *unique_bus_name;
+   } application;
+ 
++  struct {
++    gboolean was_set;
++    char *dbus_name;
++    char *toplevel_object_path;
++  } a11y;
++
+   struct zwp_idle_inhibitor_v1 *idle_inhibitor;
+   size_t idle_inhibitor_refcount;
+ 
+@@ -207,6 +213,7 @@
+ /* }}} */
+ /* {{{ Toplevel implementation */
+ 
++static void maybe_set_gtk_surface_a11y_properties (GdkWaylandToplevel *wayland_toplevel);
+ static void maybe_set_gtk_surface_dbus_properties (GdkWaylandToplevel *wayland_toplevel);
+ static void maybe_set_gtk_surface_modal (GdkWaylandToplevel *wayland_toplevel);
+ static gboolean maybe_set_xdg_dialog_modal (GdkWaylandToplevel *wayland_toplevel);
+@@ -230,6 +237,7 @@
+         gtk_surface1_destroy (toplevel->display_server.gtk_surface);
+       toplevel->display_server.gtk_surface = NULL;
+       toplevel->application.was_set = FALSE;
++      toplevel->a11y.was_set = FALSE;
+     }
+ 
+   g_clear_pointer (&toplevel->layout, gdk_toplevel_layout_unref);
+@@ -883,6 +891,7 @@
+   gdk_wayland_toplevel_set_application_id (GDK_TOPLEVEL (wayland_toplevel), app_id);
+ 
+   maybe_set_gtk_surface_dbus_properties (wayland_toplevel);
++  maybe_set_gtk_surface_a11y_properties (wayland_toplevel);
+   if (!maybe_set_xdg_dialog_modal (wayland_toplevel))
+     maybe_set_gtk_surface_modal (wayland_toplevel);
+ 
+@@ -1411,6 +1420,8 @@
+   g_free (self->application.window_object_path);
+   g_free (self->application.application_object_path);
+   g_free (self->application.unique_bus_name);
++  g_free (self->a11y.dbus_name);
++  g_free (self->a11y.toplevel_object_path);
+ 
+   g_free (self->title);
+   g_clear_pointer (&self->shortcuts_inhibitors, g_hash_table_unref);
+@@ -2357,6 +2368,50 @@
+ gdk_wayland_toplevel_get_gtk_surface (GdkWaylandToplevel *wayland_toplevel)
+ {
+   return wayland_toplevel->display_server.gtk_surface;
++}
++
++static void
++maybe_set_gtk_surface_a11y_properties (GdkWaylandToplevel *wayland_toplevel)
++{
++  if (wayland_toplevel->a11y.was_set)
++    return;
++
++  if (wayland_toplevel->a11y.dbus_name == NULL ||
++      wayland_toplevel->a11y.toplevel_object_path == NULL)
++    return;
++
++  gdk_wayland_toplevel_init_gtk_surface (wayland_toplevel);
++  if (wayland_toplevel->display_server.gtk_surface == NULL)
++    return;
++
++  if (gtk_surface1_get_version (wayland_toplevel->display_server.gtk_surface) <
++      GTK_SURFACE1_SET_A11Y_PROPERTIES_SINCE_VERSION)
++    return;
++
++  gtk_surface1_set_a11y_properties (wayland_toplevel->display_server.gtk_surface,
++                                    wayland_toplevel->a11y.dbus_name,
++                                    wayland_toplevel->a11y.toplevel_object_path);
++  wayland_toplevel->a11y.was_set = TRUE;
++}
++
++void
++gdk_wayland_toplevel_set_a11y_properties (GdkToplevel *toplevel,
++                                          const char  *bus_name,
++                                          const char  *toplevel_object_path)
++{
++  GdkWaylandToplevel *wayland_toplevel;
++
++  g_return_if_fail (GDK_IS_WAYLAND_TOPLEVEL (toplevel));
++
++  wayland_toplevel = GDK_WAYLAND_TOPLEVEL (toplevel);
++
++  g_clear_pointer (&wayland_toplevel->a11y.dbus_name, g_free);
++  wayland_toplevel->a11y.dbus_name = g_strdup (bus_name);
++  g_clear_pointer (&wayland_toplevel->a11y.toplevel_object_path, g_free);
++  wayland_toplevel->a11y.toplevel_object_path = g_strdup (toplevel_object_path);
++  wayland_toplevel->a11y.was_set = FALSE;
++
++  maybe_set_gtk_surface_a11y_properties (wayland_toplevel);
+ }
+ 
+ static void
+--- a/gdk/wayland/gdktoplevel-wayland-private.h
++++ b/gdk/wayland/gdktoplevel-wayland-private.h
+@@ -37,3 +37,7 @@
+ void     gdk_wayland_toplevel_uninhibit_idle      (GdkToplevel *toplevel);
+ 
+ void     gdk_wayland_toplevel_destroy             (GdkToplevel *toplevel);
++
++void gdk_wayland_toplevel_set_a11y_properties (GdkToplevel *toplevel,
++                                               const char *bus_name,
++                                               const char *object_path);
+--- a/gtk/a11y/gtkatspicontext.c
++++ b/gtk/a11y/gtkatspicontext.c
+@@ -60,6 +60,10 @@
+ 
+ #if defined(GDK_WINDOWING_WAYLAND)
+ # include <gdk/wayland/gdkwaylanddisplay.h>
++# include <gdk/gdksurfaceprivate.h>
++# include <gdk/wayland/gdkwaylandtoplevel.h>
++# include <gdk/wayland/gdktoplevel-wayland-private.h>
++# include "gtknative.h"
+ #endif
+ #if defined(GDK_WINDOWING_X11)
+ # include <gdk/x11/gdkx11display.h>
+@@ -1483,6 +1487,19 @@
+ 
+ static const char *get_bus_address (GdkDisplay *display);
+ 
++#if defined(GDK_WINDOWING_WAYLAND)
++static void
++publish_window_ref (GtkWidget *window, GtkAtSpiContext *context)
++{
++  GdkSurface *surface = gtk_native_get_surface (GTK_NATIVE (window));
++  if (surface != NULL && GDK_IS_WAYLAND_TOPLEVEL (surface) &&
++      context->connection != NULL && context->context_path != NULL)
++    gdk_wayland_toplevel_set_a11y_properties (GDK_TOPLEVEL (surface),
++                                             g_dbus_connection_get_unique_name (context->connection),
++                                             context->context_path);
++}
++#endif
++
+ static void
+ register_object (GtkAtSpiRoot *root,
+                  GtkAtSpiContext *context)
+@@ -1497,6 +1514,15 @@
+                                        (GtkAtspiSelectionCallback *)emit_selection_changed,
+                                        context);
+   gtk_at_spi_context_register_object (context);
++#if defined(GDK_WINDOWING_WAYLAND)
++  if (GTK_IS_WINDOW (accessible))
++    {
++      g_signal_handlers_disconnect_by_func (accessible, publish_window_ref, context);
++      g_signal_connect_object (accessible, "realize", G_CALLBACK (publish_window_ref),
++                               context, G_CONNECT_AFTER);
++      publish_window_ref (GTK_WIDGET (accessible), context);
++    }
++#endif
+ }
+ 
+ static void

@@ -1,0 +1,1 @@
+{"uuid":"window-trial@native-desktop-control","name":"Single-window control","description":"Choose an open window to share with an input client and stop access from the panel. Requires an opted-in, patched Mutter session.","shell-version":["48"]}

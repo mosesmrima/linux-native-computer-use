@@ -1,0 +1,151 @@
+# Linux Native Computer Use
+
+The Debian experimental2 build supports two independent agents and foreground typing on patched GNOME and KDE. Updated recordings, supported inputs, installation results and known limits are in the [release qualification](docs/release-qualification.md).
+
+A reference client for combining Linux desktop interfaces. It uses XDG RemoteDesktop and ScreenCast for consent and session lifetime, PipeWire for capture, libei for emulated keyboard and pointer input, and AT-SPI for application semantics. The client uses native libraries through GObject introspection and C extensions for input and capture.
+
+## Install the Debian 13 amd64 kit with npm
+
+Install the [public npm package](https://www.npmjs.com/package/linux-native-computer-use), then verify the kit and install the host for your user.
+
+```sh
+npm install -g linux-native-computer-use
+linux-native-computer-use setup
+```
+
+On the matching GNOME build, `linux-native-computer-use preview` opens a second desktop. See the [npm package guide](integrations/npm/README.md) for starting Codex there. Maintainers can rebuild the npm tarball from the verified offline kit with `integrations/package-npm`.
+
+## Compositor trials for already-open windows
+
+The experimental compositor backends grant access to a native Wayland surface after its application has opened. The installed host invokes them with `codex-window --compositor --prompt "…"` in a session running the matching desktop build. It asks the desktop to pick the exact window, leaves foreground typing on its existing seat, and revokes the grant on human takeover. The [compositor trial report](docs/compositor-trial.md) includes recordings, reproduction commands and the tested compatibility limits.
+
+The matched Debian 13 amd64 backend packages support explicit per-user session activation. [Install in a Wayland login and revert](docs/compositor-login.md)
+
+## See, click and type in an approved window
+
+Visual control is available for ordinary raster Qt 6 Widgets windows on Wayland. Start the application with the included Qt plugin. Open the document you want to share and then request a turn. For example:
+
+```sh
+codex-window launch featherpad --standalone &
+codex-window --visual --prompt "Read the document, click in its editor and type a short summary."
+```
+
+Select the window and click **Allow window control** in the target application's own dialog. If you specify `--pid PID` and the process has one eligible window, the request opens that confirmation directly. You can work in another app during the turn. Use `codex-window stop` to end it. Supported Qt main windows also offer **Stop window control** on their menu bar.
+
+The host verifies the endpoint belongs to the selected process. The Qt plugin verifies the accessibility bus owner and resolves the exact accessible ID back to its live top-level widget. It renders that widget into an image and delivers mouse events directly to a child of the same widget. Text is committed to the supported editor selected by the last click. The desktop pointer, system keyboard focus and clipboard are independent of these actions. A click uses a single-use token for the current image. Changed images require a new capture.
+
+The bridge supports standard Qt line edits, text edits and plain-text edits. OpenGL, Qt Quick, embedded native surfaces, separate menus and unsupported editors can refuse visual operations. An application must load the plugin at startup. Existing windows in an application running without the plugin can still use the accessibility-only mode where supported. The compositor path also works with a pre-opened GTK window on the tested GNOME and KDE builds. Signed-in Codex turns edited an already-open Electron 37.2.3 window on both patched compositors while a separate foreground editor kept receiving every keystroke. [Supported surfaces and recordings](docs/compositor-trial.md)
+
+To build and install visual support, use `make install-visual-window`. The plugin requires a C++17 compiler, compatible Qt 6 Widgets, Network and D-Bus development packages, pkg-config and Qt's moc. The prebuilt x86-64 visual bundle includes the plugin. Its tested runtime is Debian 13 with Qt 6.8.2.
+
+## Install one-window background control
+
+The installed `codex-window` command uses a native GTK picker, Vercel Labs agent-desktop 1.4.0 and the bundled Codex App Server. Choose the target, switch to your other app, and keep typing. Codex can read its accessible controls, activate supported buttons and replace supported text fields. The picker authorizes this individual turn.
+
+```sh
+make install-window
+~/.local/bin/codex-window --prompt "Use the Calculator buttons to compute 24 times 7 and verify the result."
+```
+
+The installer verifies the pinned Linux release archive and installs under your user account. Supply `AGENT_DESKTOP_ARCHIVE=/path/to/archive.tar.gz` to use a local archive. It needs Linux x86-64 or arm64, system Python 3.11 or newer, PyGObject, GTK 4, AT-SPI and a configured Codex engine. This release was exercised on x86-64. An optional `--pid PID` narrows the chooser to one application. Run `codex-window stop` to revoke its access, or use the Stop action on desktops that display actionable notifications. With multiple active turns, use the session ID printed by the command.
+
+The model receives window-specific accessibility tools. A desktop picker for video capture has a separate authority on stock GNOME and KDE. Accessibility-only turns expose tree operations. Visual turns use a separately opted-in Qt application for window images and input. GTK controls with stable Vercel references use the Vercel action. Supported Qt controls can use an exact native AT-SPI action. The existing PipeWire and libei backend is available for explicitly shared monitor sessions. The installed command runs a dedicated Codex turn. Integration with the stock desktop app’s `@Computer` entry is pending.
+
+To create an archive to run on another compatible Linux desktop of the same architecture, add `WINDOW_BUNDLE=/absolute/path/to/a-new-file.tar.gz` to the install command. Extract it and run `./codex-window/codex-window --prompt "..."`. The host supplies GTK, AT-SPI and the Codex engine.
+
+## Run Codex on a window
+
+From this checkout, open the native window chooser and give the installed Codex engine a task.
+
+```sh
+/usr/bin/python3 -m desktop_control codex-window --prompt "Read the selected window and tell me which controls are available."
+```
+
+The selected window's exposed controls and supported editable text go to your configured model. The default mode can observe controls, activate buttons and replace an observed editable field in the background. It uses the Vercel adapter when the pinned CLI is available and the native AT-SPI adapter otherwise. The installed command always requires the pinned adapter. It needs no monitor grant. Two commands can operate independent windows at once. Each command reserves its selected window against other writers using this client.
+
+Supply a PID to filter the chooser. For repeatable work, take an exact provider and object path from `windows` and pass them explicitly.
+
+```sh
+/usr/bin/python3 -m desktop_control windows "$pid"
+/usr/bin/python3 -m desktop_control codex-window "$pid" --window "$provider" "$path" --prompt "Read the status in this window."
+```
+
+Add `--monitor ask` for a desktop consent dialog that shares a monitor and its foreground input. Use `--monitor restore` for a previously saved grant. In that mode the model can also see the monitor, click a screenshot coordinate and send a key to the focused app. The monitor may show other apps. The selected accessibility window stays the target of semantic actions. The desktop's Stop control ends the combined turn. For the installed engine the command uses App Server dynamic tools. Use `--codex` to specify a compatible binary. The normal desktop app's Linux `@Computer` entry remains a separate integration.
+
+The [recorded model turn](recordings/native-wayland-codex.mp4) shows the installed engine editing and saving in FeatherPad on GNOME. To reproduce it on a machine with the test dependencies and a configured Codex model, supply a new absolute MP4 filename. The runner uses a disposable desktop and a synthetic file. The recorder requires the GStreamer x264 encoder, H.264 parser, MP4 muxer, and FFmpeg with libass.
+
+```sh
+DESKTOP_CONTROL_TEST_FEATHERPAD="$(command -v featherpad)" \
+DESKTOP_CONTROL_TEST_CODEX=/usr/lib/chatgpt/resources/codex \
+DESKTOP_CONTROL_TEST_EIS_HELPER="$PWD/build/desktop-control-eis-key" \
+DESKTOP_CONTROL_RECORD_TURN="$PWD/wayland-edit.mp4" tests/run_headless_semantics.sh
+```
+
+## Build and verify
+
+On Debian 13, use system Python with `python3-gi`, `gir1.2-atspi-2.0`, `gir1.2-gtk-4.0`, `gir1.2-gstreamer-1.0`, `gir1.2-gdkpixbuf-2.0`, `gstreamer1.0-pipewire`, `gstreamer1.0-plugins-base`, and `gstreamer1.0-plugins-good`. Build with `make`, using a C compiler, pkg-config, `libei-dev` (libei 1.1+), `libxkbcommon-dev`, `python3-dev`, `python-gi-dev`, and `libgstreamer-plugins-base1.0-dev`. To build only the keyboard helper, run `make build/desktop-control-eis-key`. The isolated test also uses GNOME Shell, PipeWire, WirePlumber and `dbus-run-session`.
+
+```sh
+python3 -m desktop_control probe
+DESKTOP_CONTROL_TEST_EIS_HELPER="$PWD/build/desktop-control-eis-key" \
+  DESKTOP_CONTROL_TEST_CODEX=/usr/lib/chatgpt/resources/codex \
+  DESKTOP_CONTROL_TEST_PORTAL_PROMPT=1 \
+  tests/run_headless_semantics.sh
+```
+
+For an opt-in end-to-end model test, set `DESKTOP_CONTROL_TEST_CONFIGURED_MODEL=1` in the GNOME runner. It sends a disposable window with synthetic text to your configured model and verifies the actual GTK state after the turn.
+
+The probe reads advertised capabilities. The test runs a GTK fixture on a private GNOME compositor, D-Bus connection, and PipeWire server. It checks semantic activation, a real frame, keyboard delivery, and compositor session cleanup. The optional Codex binary runs with a temporary configuration and a loopback scripted model. The portal prompt check observes the unapproved dialog and waits for the request to close.
+
+Run `tests/run_parallel_gnome_smoke.sh` with the same EIS helper to test independent keyboard input and capture across two private GNOME desktops. Set `DESKTOP_CONTROL_TEST_COEXISTENCE=1` for the single-desktop test with background Calculator actions during foreground input. Set `DESKTOP_CONTROL_TEST_LATENCY=1` to measure keyboard delivery and fresh capture in the single-desktop test.
+
+On a system with KWin, the matching compositor plugins and the KDE desktop portal, `tests/run_headless_kde.sh` starts a disposable virtual KWin instance and exercises the public session setup calls. Set `DESKTOP_CONTROL_TEST_KDE_REMOTE=1` with the EIS helper to exercise the actual KDE consent dialog, monitor capture, native input, and the scope check for combined window capture. The KDE consent tests also need the Plasma workspace QML modules.
+
+On this laptop the compiled input module and helper resolve Debian's libei runtime from `build/lib` in the checkout. They run without setting a temporary library path.
+
+The Sky adapter keeps a native EIS connection open across keyboard chords and pointer gestures. It uses the compositor's keyboard map and maps the screenshot to an absolute pointer region. Build the module with `make eis-input`. Set `DESKTOP_CONTROL_SKY_INPUT=eis` to require native input. Auto mode uses portal D-Bus input when the module cannot load. Smooth scrolling requires EIS.
+
+Point the installed Sky Linux runtime at the repository's `integrations/sky-wayland` executable using `OAI_SKY_LINUX_BIN`. It restores the user's saved grant by default. Set `DESKTOP_CONTROL_SKY_CONSENT=session` to request a fresh, nonpersistent grant from the desktop. Both modes take the same local controller lock. The adapter operates the selected monitor's shared seat. A Shift-drag or keyboard chord goes to the current keyboard focus, which can differ from the window under the pointer.
+
+Set `DESKTOP_CONTROL_TEST_POINTER=1` in either headless runner to exercise this through the installed Sky JavaScript client and the compositor's own consent dialog. The test verifies colored screenshot marks, a held Shift-drag, double click, four scroll directions, a timed three-key chord and a layout-resolved plus sign. The parallel GNOME runner also accepts this flag to synchronize two independent Sky clients.
+
+On GNOME, the panel's **Stop Screen Sharing** button ends the current session. On KDE, choose **End** from the portal's tray item. The adapter drops its input connection, capture reader, temporary screenshot files and input lock even when the host is idle. To verify this in a disposable desktop, set `DESKTOP_CONTROL_TEST_REVOKE=1` in either headless runner. Use `DESKTOP_CONTROL_TEST_REVOKE=hold` to interrupt an in-progress key hold. Both tests check whether a new process can restore the remembered grant after stop and whether forgetting that authorization requires a new prompt. The measured results are in [verification](docs/verification.md).
+
+Capture one desktop-approved window without requesting any input devices.
+
+```sh
+python3 -m desktop_control capture --source window --output selected-window.png
+```
+
+The desktop selects the source. The client checks the type reported by the portal and uses the frame's crop metadata when supplied by the compositor. Set `DESKTOP_CONTROL_TEST_WINDOW_CAPTURE=1` to exercise window selection and closure with the two-window GTK fixture.
+
+The accessibility client can target an exact window even when several windows share a title. Get the provider and path from `windows`, then pass both back when inspecting or activating a button.
+
+```sh
+python3 -m desktop_control windows "$pid"
+python3 -m desktop_control inspect "$pid" --window "$provider" "$path"
+python3 -m desktop_control activate "$pid" --window "$provider" "$path" --name Apply
+```
+
+These commands use the running accessibility session. The public ScreenCast grant currently provides no verified relation to the selected accessibility object. See [window scope](docs/window-scope.md) for the isolated compositor binding and the public contract needed to grant both capabilities together.
+
+Set `DESKTOP_CONTROL_TEST_CODEX_WINDOW=1` and `DESKTOP_CONTROL_TEST_CODEX` to exercise the window command, concurrent writers and optional shared monitor in either private desktop runner. Set `DESKTOP_CONTROL_TEST_SEMANTIC_WINDOW=1` to exercise duplicate-title and stale-handle checks on GNOME or KDE. Set `DESKTOP_CONTROL_TEST_WINDOW_BINDING=1` for the isolated Mutter binding test. Use the private PipeWire plugin variables below for the GNOME binding test on PipeWire 1.4.2.
+
+Mutter puts window captures in a monitor-sized buffer and reports the actual window bounds separately. PipeWire's GStreamer plugin in Debian 13 loses that metadata in version 1.4.2. PipeWire 1.6 includes the fix. To use the fix with the stock 1.4.2 session, build a private plugin from the [official PipeWire 1.4.2 source](https://github.com/PipeWire/pipewire/tree/1.4.2). This also needs `libpipewire-0.3-dev`, `libspa-0.2-dev` and `libdrm-dev`.
+
+```sh
+integrations/build-pipewire-1.4.2-crop-compat.sh /path/to/pipewire-1.4.2
+GST_PLUGIN_PATH_1_0="$PWD/build/gstreamer" GST_REGISTRY="$PWD/build/gstreamer/registry.bin" \
+  python3 -m desktop_control capture --source window --output selected-window.png
+```
+
+To use the live portal, launch `python3 tests/gtk_fixture.py` in a graphical Wayland session and run the following with its PID:
+
+```sh
+python3 -m desktop_control inspect <fixture-pid>
+python3 -m desktop_control demo <fixture-pid> --output fixture.png
+```
+
+Select the fixture window in the GNOME consent dialog, enable remote interaction, and focus the fixture after approving. The demo sends F8 once, checks that the fixture received it, captures one frame and closes the session. Use `--input dbus` to exercise the portal's alternate input transport.
+
+See [verification results](docs/verification.md) for observed behavior and [platform parity](docs/platform-parity.md) for the macOS and Windows capability map, concurrency design, and Linux acceptance tests. The [architecture research brief](https://chatgpt.com/space/page_c05100d47a788191bd2bf8fd47224eb0) covers the wider project.

@@ -1,0 +1,177 @@
+#!/usr/bin/python3
+"""Enable, inspect or roll back compositor input routing for one user."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+EXTENSION = "window-trial@native-desktop-control"
+KDE_KEY = "windowcontroltrialEnabled"
+UNITS = {"gnome": "org.gnome.Shell@wayland.service", "kde": "plasma-kwin_wayland.service"}
+
+
+def atomic_save(path, data, *, new=False):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        file = Path(tmp.name)
+        try:
+            tmp.write(data)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            if new:
+                os.link(file, path)
+            else:
+                os.replace(file, path)
+        finally:
+            file.unlink(missing_ok=True)
+
+
+class GnomeSettings:
+    def __init__(self):
+        from gi.repository import Gio
+        self.gio = Gio
+        self.settings = Gio.Settings.new("org.gnome.shell")
+
+    def snapshot(self):
+        result = {}
+        for key in ("enabled-extensions", "disabled-extensions"):
+            result[key] = {"values": list(self.settings.get_strv(key)),
+                           "explicit": self.settings.get_user_value(key) is not None}
+        return result
+
+    def configured(self):
+        return (EXTENSION in self.settings.get_strv("enabled-extensions")
+                and EXTENSION not in self.settings.get_strv("disabled-extensions")
+                and not self.settings.get_boolean("disable-user-extensions"))
+
+    def apply(self, initial, enable):
+        for key, before in initial.items():
+            entries = list(self.settings.get_strv(key))
+            if not enable and (EXTENSION in before["values"]) == (key == "enabled-extensions"):
+                # This key's membership was already correct; rollback never owned it.
+                continue
+            want = key == "enabled-extensions" if enable else EXTENSION in before["values"]
+            if want and EXTENSION not in entries:
+                position = before["values"].index(EXTENSION) if EXTENSION in before["values"] else len(entries)
+                entries.insert(min(position, len(entries)), EXTENSION)
+            elif not want:
+                entries = [entry for entry in entries if entry != EXTENSION]
+            if not enable and not before["explicit"] and entries == before["values"]:
+                self.settings.reset(key)
+            elif entries != list(self.settings.get_strv(key)):
+                if not self.settings.set_strv(key, entries):
+                    raise RuntimeError(f"Cannot update GNOME setting {key}")
+        self.gio.Settings.sync()
+
+
+class KdeSettings:
+    def __init__(self, config):
+        self.arguments = ["--file", str(config / "kwinrc"), "--group", "Plugins", "--key", KDE_KEY]
+
+    def snapshot(self):
+        # Two distinct defaults distinguish an absent key from every possible saved string.
+        def read(fallback):
+            return subprocess.check_output(["kreadconfig6", *self.arguments, "--default", fallback],
+                                           text=True).removesuffix("\n")
+        first = read("__window_control_absent__")
+        if first == "__window_control_absent__" and read("other-default") != first:
+            return None
+        return first
+
+    def configured(self):
+        return self.snapshot() in ("true", "1", "yes", "on")
+
+    def apply(self, initial, enable):
+        current = self.snapshot()
+        if enable:
+            if not self.configured():
+                subprocess.run(["kwriteconfig6", *self.arguments, "--type", "bool", "true"], check=True)
+        elif current == "true" and initial not in ("true", "1", "yes", "on"):
+            args = ["--delete"] if initial is None else ["--", initial]
+            subprocess.run(["kwriteconfig6", *self.arguments, *args], check=True)
+
+
+def run(desktop, command, *, prefix, reload_manager):
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "native-window-control"
+    sample = prefix / "share/doc" / f"native-window-control-{desktop}" / "window-control.conf"
+    override = config / "systemd/user" / (UNITS[desktop] + ".d") / "80-native-window-control.conf"
+    record = state / (desktop + ".json")
+    settings = GnomeSettings() if desktop == "gnome" else KdeSettings(config)
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def digest():
+        if override.is_symlink():
+            raise RuntimeError(f"A symlink already occupies {override}; inspect the override")
+        return hashlib.sha256(override.read_bytes()).hexdigest() if override.exists() else None
+
+    with (state / (desktop + ".lock")).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        journal = json.loads(record.read_text()) if record.exists() else None
+        current = digest()
+        if command == "status":
+            installed = sample.exists()
+            expected = hashlib.sha256(sample.read_bytes()).hexdigest() if installed else None
+            print(json.dumps({"desktop": desktop, "package_configuration_present": installed,
+                              "override_matches_package": current is not None and current == expected,
+                              "picker_configured": settings.configured(), "managed": journal is not None,
+                              "manager_reload_pending": bool(journal and journal["phase"] != "enabled")}))
+            return
+        if command == "enable":
+            payload = sample.read_bytes()
+            expected = hashlib.sha256(payload).hexdigest()
+            if current not in (None, expected) or (journal and journal["digest"] != expected):
+                raise RuntimeError(f"Existing drop-in or saved package version differs. Inspect {override} before changing it.")
+            if journal and journal.get("override") != str(override):
+                raise RuntimeError("The saved state belongs to a different config directory")
+            if not journal:
+                journal = {"digest": expected, "override": str(override), "existing_override": current is not None,
+                           "settings": settings.snapshot(), "phase": "enabling"}
+            journal["phase"] = "enabling"
+            atomic_save(record, json.dumps(journal).encode())
+            if current is None:
+                override.parent.mkdir(parents=True, exist_ok=True)
+                # Never overwrite a file another configuration manager created since the check.
+                atomic_save(override, payload, new=True)
+            settings.apply(journal["settings"], True)
+            reload_manager()
+            journal["phase"] = "enabled"
+            atomic_save(record, json.dumps(journal).encode())
+            print(f"Configured {UNITS[desktop]} for the next Wayland login.")
+            if not settings.configured():
+                print("The desktop's existing global settings disable the picker.")
+            return
+        if journal is None:
+            print("No managed window-control settings to roll back.")
+            return
+        if journal.get("override") != str(override):
+            raise RuntimeError("The saved state belongs to a different config directory")
+        if current not in (None, journal["digest"]):
+            raise RuntimeError(f"The managed drop-in changed externally. Inspect {override} before rollback.")
+        journal["phase"] = "rolling_back"
+        atomic_save(record, json.dumps(journal).encode())
+        settings.apply(journal["settings"], False)
+        if current and not journal["existing_override"]:
+            override.unlink()
+        reload_manager()
+        record.unlink()
+        print(f"Restored managed settings for {UNITS[desktop]}; use a new login to reload the compositor.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    name = Path(__file__).name.removeprefix("codex-window-session-")
+    installed = name in UNITS
+    parser.add_argument("operation", choices=("enable", "status", "rollback"))
+    parser.add_argument("--desktop", choices=UNITS, default=name if installed else None, required=not installed)
+    options = parser.parse_args()
+    prefix = Path(__file__).resolve().parent.parent if installed else Path("/usr")
+    try:
+        run(options.desktop, options.operation, prefix=prefix,
+            reload_manager=lambda: subprocess.run(["systemctl", "--user", "daemon-reload"], check=True))
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
+        parser.exit(1, f"{error}\n")

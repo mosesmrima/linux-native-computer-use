@@ -1,0 +1,14 @@
+#!/usr/bin/python3 -I
+"""Serve the Linux Sky transport using an explicit compositor window grant."""
+import os
+from pathlib import Path
+import sys
+
+release = Path(__file__).resolve().parent
+sys.path.insert(0, str(release))
+os.environ["DESKTOP_CONTROL_SKY_CONSENT"] = "window"
+os.environ["DESKTOP_CONTROL_AGENT_DESKTOP"] = str(release / "agent-desktop")
+
+from desktop_control.sky_server import main
+
+main()

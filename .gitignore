@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+*.png
+/build/
+/desktop_control/_native_capture*.so
+/desktop_control/_native_eis*.so
+/dist/

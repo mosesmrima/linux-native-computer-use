@@ -1,0 +1,14 @@
+#!/bin/sh
+# Pack only the checked release kit and the npm CLI.
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+release=native-wayland-debian13-amd64-experimental2
+(cd "$root/dist" && sha256sum --check --quiet "$release.tar.gz.sha256")
+mkdir -p "$root/build"
+stage=$(mktemp -d "$root/build/npm-release.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+cp -R "$root/integrations/npm/." "$stage/"
+mkdir "$stage/kit"
+tar -xzf "$root/dist/$release.tar.gz" -C "$stage/kit" --strip-components=1
+(cd "$stage/kit" && sha256sum --check --quiet SHA256SUMS)
+(cd "$stage" && npm pack --ignore-scripts --silent --pack-destination "$root/dist")

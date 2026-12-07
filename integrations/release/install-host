@@ -1,0 +1,17 @@
+#!/bin/sh
+# Install the verified user-space tools. Compositor activation is a separate step.
+set -eu
+kit=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+cd "$kit"
+case "$#" in
+    0) prefix="$HOME/.local" ;;
+    1) prefix="$1" ;;
+    *) echo 'Usage: install-host [absolute-user-prefix]' >&2; exit 2 ;;
+esac
+case "$prefix" in
+    /*) ;;
+    *) echo 'The installation prefix must be absolute.' >&2; exit 2 ;;
+esac
+sha256sum --check --quiet SHA256SUMS
+exec /usr/bin/python3 project/integrations/install-window \
+    --prefix "$prefix" --archive vendor/agent-desktop-v1.4.0-x86_64-unknown-linux-gnu.tar.gz

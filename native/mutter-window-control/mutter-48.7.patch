@@ -1,0 +1,1291 @@
+--- a/src/wayland/protocol/gtk-shell.xml
++++ b/src/wayland/protocol/gtk-shell.xml
+@@ -1,6 +1,6 @@
+ <protocol name="gtk">
+ 
+-  <interface name="gtk_shell1" version="6">
++  <interface name="gtk_shell1" version="7">
+     <description summary="gtk specific extensions">
+       gtk_shell is a protocol extension providing additional features for
+       clients implementing it.
+@@ -37,7 +37,7 @@
+     <!-- Version 6 does not add new API, but asserts that surface offsets are implemented -->
+   </interface>
+ 
+-  <interface name="gtk_surface1" version="6">
++  <interface name="gtk_surface1" version="7">
+     <request name="set_dbus_properties">
+       <arg name="application_id" type="string" allow-null="true"/>
+       <arg name="app_menu_path" type="string" allow-null="true"/>
+@@ -106,6 +106,10 @@
+     </request>
+ 
+     <!-- Version 6 does not add new API, but asserts that surface offsets are implemented -->
++    <request name="set_a11y_properties" since="7">
++      <arg name="a11y_dbus_name" type="string" />
++      <arg name="toplevel_object_path" type="string" />
++    </request>
+   </interface>
+ 
+ </protocol>
+--- a/src/wayland/meta-wayland-versions.h
++++ b/src/wayland/meta-wayland-versions.h
+@@ -38,7 +38,7 @@
+ #define META_WL_SEAT_VERSION                8
+ #define META_WL_OUTPUT_VERSION              4
+ #define META_XSERVER_VERSION                1
+-#define META_GTK_SHELL1_VERSION             6
++#define META_GTK_SHELL1_VERSION             7
+ #define META_WL_SUBCOMPOSITOR_VERSION       1
+ #define META_ZWP_POINTER_GESTURES_V1_VERSION 3
+ #define META_ZXDG_EXPORTER_V1_VERSION       1
+--- a/src/wayland/meta-wayland-gtk-shell.c
++++ b/src/wayland/meta-wayland-gtk-shell.c
+@@ -37,6 +37,8 @@
+ {
+   struct wl_resource *resource;
+   MetaWaylandSurface *surface;
++  char *a11y_owner;
++  char *a11y_path;
+   gboolean is_modal;
+   gulong configure_handler_id;
+ } MetaWaylandGtkSurface;
+@@ -66,6 +68,8 @@
+                               gtk_surface->surface);
+     }
+ 
++  g_free (gtk_surface->a11y_owner);
++  g_free (gtk_surface->a11y_path);
+   g_free (gtk_surface);
+ }
+ 
+@@ -313,6 +317,37 @@
+ }
+ 
+ static void
++gtk_surface_set_a11y_properties (struct wl_client   *client,
++                                 struct wl_resource *resource,
++                                 const char         *owner,
++                                 const char         *path)
++{
++  MetaWaylandGtkSurface *gtk_surface = wl_resource_get_user_data (resource);
++  if (!gtk_surface->surface)
++    return;
++  gboolean valid = strlen (owner) <= 255 && strlen (path) <= 4096 &&
++                   g_dbus_is_unique_name (owner) && g_variant_is_object_path (path) &&
++                   strcmp (path, "/") != 0;
++  g_set_str (&gtk_surface->a11y_owner, valid ? owner : NULL);
++  g_set_str (&gtk_surface->a11y_path, valid ? path : NULL);
++}
++
++/* For the in-process picker only. The picker checks duplicates, peer credentials
++ * and the live consent grant before exposing the tuple to its owner. */
++META_EXPORT GVariant *meta_trial_accessible_ref (MetaWindow *window);
++
++GVariant *
++meta_trial_accessible_ref (MetaWindow *window)
++{
++  MetaWaylandSurface *surface = meta_window_get_wayland_surface (window);
++  MetaWaylandGtkSurface *gtk_surface = surface ?
++    g_object_get_qdata (G_OBJECT (surface), quark_gtk_surface_data) : NULL;
++  if (!gtk_surface || !gtk_surface->a11y_owner || !gtk_surface->a11y_path)
++    return NULL;
++  return g_variant_ref_sink (g_variant_new ("(ss)", gtk_surface->a11y_owner, gtk_surface->a11y_path));
++}
++
++static void
+ gtk_surface_release (struct wl_client   *client,
+                      struct wl_resource *resource)
+ {
+@@ -326,7 +361,8 @@
+   gtk_surface_present,
+   gtk_surface_request_focus,
+   gtk_surface_release,
+-  gtk_surface_titlebar_gesture
++  gtk_surface_titlebar_gesture,
++  gtk_surface_set_a11y_properties,
+ };
+ 
+ static void
+--- a/src/wayland/meta-wayland-data-offer.c
++++ b/src/wayland/meta-wayland-data-offer.c
+@@ -98,6 +98,13 @@
+   GList *mime_types;
+   gboolean found;
+ 
++  /* A window-control grant never delegates ordinary seat selection transfers. */
++  if (meta_wayland_window_grant_for_client (offer->compositor, client))
++    {
++      close (fd);
++      return;
++    }
++
+   selection_type = offer->selection_type;
+   mime_types = meta_selection_get_mimetypes (meta_display_get_selection (display),
+                                              selection_type);
+--- a/src/wayland/meta-wayland-data-offer-primary.c
++++ b/src/wayland/meta-wayland-data-offer-primary.c
+@@ -75,6 +75,13 @@
+   GList *mime_types;
+   gboolean found;
+ 
++  /* A window-control grant never delegates ordinary seat selection transfers. */
++  if (meta_wayland_window_grant_for_client (offer->compositor, client))
++    {
++      close (fd);
++      return;
++    }
++
+   mime_types = meta_selection_get_mimetypes (meta_display_get_selection (display),
+                                              META_SELECTION_PRIMARY);
+   found = g_list_find_custom (mime_types, mime_type, (GCompareFunc) g_strcmp0) != NULL;
+--- a/src/wayland/meta-wayland-activation.c
++++ b/src/wayland/meta-wayland-activation.c
+@@ -456,6 +456,8 @@
+   MetaWaylandSurface *surface = wl_resource_get_user_data (surface_resource);
+   MetaWindow *window = meta_wayland_surface_get_window (surface);
+ 
++  if (meta_wayland_window_grant_for_client (activation->compositor, client))
++    return;
+   if (maybe_activate (activation, window, token_str))
+     return;
+ 
+--- a/src/wayland/meta-wayland-private.h
++++ b/src/wayland/meta-wayland-private.h
+@@ -81,6 +81,21 @@
+   double highest_monitor_scale;
+ };
+ 
++/* Hidden seats stay alive until compositor shutdown. Neither seat is published
++ * as a wl_global. Each occupied slot belongs to one exact wl_client. */
++typedef struct
++{
++  MetaWaylandSeat *seat;
++  MetaWaylandSurface *surface;
++  struct wl_client *client;
++  gulong destroy_handler;
++  gboolean routed;
++} MetaWaylandWindowGrant;
++
++MetaWaylandWindowGrant *meta_wayland_window_grant_for_client (MetaWaylandCompositor *compositor,
++                                                              struct wl_client      *client);
++void meta_wayland_window_grants_finalize (MetaWaylandCompositor *compositor);
++
+ struct _MetaWaylandCompositor
+ {
+   GObject parent;
+@@ -100,6 +115,7 @@
+ #endif
+ 
+   MetaWaylandSeat *seat;
++  MetaWaylandWindowGrant window_grants[2];
+   MetaWaylandTabletManager *tablet_manager;
+   MetaWaylandActivation *activation;
+   MetaWaylandXdgForeign *foreign;
+--- a/src/wayland/meta-wayland-keyboard.h
++++ b/src/wayland/meta-wayland-keyboard.h
+@@ -54,6 +54,10 @@
+                       META, WAYLAND_KEYBOARD,
+                       MetaWaylandInputDevice)
+ 
++gboolean meta_trial_keyboard_on_surface (MetaWaylandKeyboard *keyboard, MetaWaylandSurface *surface);
++
++gboolean meta_wayland_keyboard_broadcast_key (MetaWaylandKeyboard *keyboard, uint32_t time, uint32_t key, uint32_t state);
++
+ void meta_wayland_keyboard_enable (MetaWaylandKeyboard *keyboard);
+ 
+ void meta_wayland_keyboard_disable (MetaWaylandKeyboard *keyboard);
+@@ -81,3 +85,10 @@
+                                                  uint32_t             serial);
+ gboolean meta_wayland_keyboard_can_popup (MetaWaylandKeyboard *keyboard,
+                                           uint32_t             serial);
++
++gboolean meta_wayland_keyboard_route_client (MetaWaylandKeyboard *from,
++                                              MetaWaylandKeyboard *to,
++                                              struct wl_client *client);
++
++gboolean meta_trial_keyboard_type_printable (MetaWaylandKeyboard *keyboard, const char *text);
++gboolean meta_trial_keyboard_key (MetaWaylandKeyboard *keyboard, const char *name);
+--- a/src/wayland/meta-wayland-keyboard.c
++++ b/src/wayland/meta-wayland-keyboard.c
+@@ -56,6 +56,8 @@
+ #include "core/meta-anonymous-file.h"
+ #include "wayland/meta-wayland-private.h"
+ 
++gboolean meta_trial_keyboard_unicode (MetaWaylandKeyboard *keyboard, const char *text);
++
+ typedef struct
+ {
+   struct xkb_keymap *keymap;
+@@ -264,7 +266,7 @@
+   meta_wayland_keyboard_set_focus (keyboard, NULL);
+ }
+ 
+-static gboolean
++gboolean
+ meta_wayland_keyboard_broadcast_key (MetaWaylandKeyboard *keyboard,
+                                      uint32_t             time,
+                                      uint32_t             key,
+@@ -951,3 +953,434 @@
+ 
+   object_class->finalize = meta_wayland_keyboard_finalize;
+ }
++
++gboolean
++meta_trial_keyboard_on_surface (MetaWaylandKeyboard *keyboard, MetaWaylandSurface *surface)
++{
++  return keyboard->focus_surface == surface && !wl_list_empty (&keyboard->focus_resource_list);
++}
++
++
++/* Only idle resources can change logical seat. The grant supplies no state
++ * from the human's pressed-key array or physical focus. */
++gboolean
++meta_wayland_keyboard_route_client (MetaWaylandKeyboard *from,
++                                    MetaWaylandKeyboard *to,
++                                    struct wl_client *client)
++{
++  struct wl_resource *resource, *next;
++  gboolean moved = FALSE;
++  wl_resource_for_each_safe (resource, next, &from->resource_list)
++    {
++      if (wl_resource_get_client (resource) != client)
++        continue;
++      wl_list_remove (wl_resource_get_link (resource));
++      wl_list_insert (&to->resource_list, wl_resource_get_link (resource));
++      wl_resource_set_user_data (resource, to);
++      send_keymap (to, resource);
++      notify_key_repeat_for_resource (to, resource);
++      moved = TRUE;
++    }
++  return moved;
++}
++
++
++typedef struct
++{
++  xkb_keycode_t key;
++  unsigned int modifiers;
++} TrialKeystroke;
++
++/* Restrict synthesized text to the text-producing section of the keyboard.
++ * A multimedia or keypad key can share a Unicode representation yet trigger
++ * a different action in a toolkit. */
++static gboolean
++is_text_key (struct xkb_keymap *map, xkb_keycode_t keycode)
++{
++  const char *name = xkb_keymap_key_get_name (map, keycode);
++  if (!name)
++    return FALSE;
++  return g_str_has_prefix (name, "AE") || g_str_has_prefix (name, "AD") ||
++         g_str_has_prefix (name, "AC") || g_str_has_prefix (name, "AB") ||
++         g_str_equal (name, "TLDE") || g_str_equal (name, "BKSL") ||
++         g_str_equal (name, "LSGT") || g_str_equal (name, "SPCE");
++}
++
++static void
++trial_send_key (MetaWaylandKeyboard *keyboard, xkb_keycode_t key, gboolean down)
++{
++  /* The Wayland evdev key number is the XKB keycode minus eight. */
++  meta_wayland_keyboard_broadcast_key (keyboard, g_get_monotonic_time () / 1000,
++                                       key - 8, down ? WL_KEYBOARD_KEY_STATE_PRESSED :
++                                                       WL_KEYBOARD_KEY_STATE_RELEASED);
++}
++
++static void
++trial_set_modifiers (MetaWaylandKeyboard *keyboard,
++                     const xkb_keycode_t keys[2],
++                     unsigned int from, unsigned int to)
++{
++  for (unsigned int i = 0; i < 2; i++)
++    {
++      const unsigned int mask = 1U << i;
++      if ((from ^ to) & mask)
++        {
++          gboolean down = (to & mask) != 0;
++          trial_send_key (keyboard, keys[i], down);
++          xkb_state_update_key (keyboard->xkb_info.state, keys[i],
++                                down ? XKB_KEY_DOWN : XKB_KEY_UP);
++          meta_wayland_keyboard_broadcast_modifiers (keyboard);
++        }
++    }
++}
++
++gboolean
++meta_trial_keyboard_type_printable (MetaWaylandKeyboard *keyboard, const char *text)
++{
++  TrialKeystroke table[95] = {0};
++  xkb_keycode_t modifiers[2] = {XKB_KEYCODE_INVALID, XKB_KEYCODE_INVALID};
++  MetaWaylandSeat *seat = meta_wayland_input_device_get_seat (META_WAYLAND_INPUT_DEVICE (keyboard));
++  struct xkb_keymap *map = keyboard->xkb_info.keymap;
++  if (!text || !*text || strnlen (text, 257) > 256 ||
++      seat == seat->compositor->seat ||
++      wl_list_empty (&keyboard->focus_resource_list) || !map)
++    return FALSE;
++
++  struct xkb_state *state = xkb_state_new (map);
++  if (!state)
++    return FALSE;
++  xkb_layout_index_t group = xkb_state_serialize_layout (keyboard->xkb_info.state,
++                                                         XKB_STATE_LAYOUT_EFFECTIVE);
++  xkb_keycode_t first = MAX (8, xkb_keymap_min_keycode (map));
++  xkb_keycode_t last = xkb_keymap_max_keycode (map);
++  xkb_state_update_mask (state, 0, 0, 0, 0, 0, group);
++  for (xkb_keycode_t key = first; key <= last; key++)
++    {
++      xkb_keysym_t sym = xkb_state_key_get_one_sym (state, key);
++      if (sym == XKB_KEY_Shift_L)
++        modifiers[0] = key;
++      if (sym == XKB_KEY_ISO_Level3_Shift)
++        modifiers[1] = key;
++    }
++
++  /* Prefer an unmodified key. Only Shift and level-three shift may be used
++   * to produce text. Never search through shortcut modifiers. */
++  for (unsigned int combo = 0; combo < 4; combo++)
++    {
++      if (((combo & 1) && modifiers[0] == XKB_KEYCODE_INVALID) ||
++          ((combo & 2) && modifiers[1] == XKB_KEYCODE_INVALID))
++        continue;
++      for (unsigned int i = 0; i < 2; i++)
++        if (combo & (1U << i))
++          xkb_state_update_key (state, modifiers[i], XKB_KEY_DOWN);
++      for (xkb_keycode_t key = first; key <= last; key++)
++        {
++          if (!is_text_key (map, key))
++            continue;
++          uint32_t codepoint = xkb_keysym_to_utf32 (xkb_state_key_get_one_sym (state, key));
++          if (codepoint >= 32 && codepoint <= 126 && !table[codepoint - 32].key)
++            table[codepoint - 32] = (TrialKeystroke) {key, combo};
++        }
++      for (unsigned int i = 0; i < 2; i++)
++        if (combo & (1U << i))
++          xkb_state_update_key (state, modifiers[i], XKB_KEY_UP);
++    }
++
++  for (const unsigned char *p = (const unsigned char *)text; *p; p++)
++    if (*p < 32 || *p > 126 || !table[*p - 32].key)
++      {
++        xkb_state_unref (state);
++        return FALSE;
++      }
++
++  /* No external events interleave with this bounded dispatch. Its modifier
++   * state belongs exclusively to the target logical keyboard, including the
++   * final resynchronization. */
++  struct xkb_state *saved = keyboard->xkb_info.state;
++  keyboard->xkb_info.state = state;
++  xkb_state_update_mask (state, 0, 0, 0, 0, 0, group);
++  meta_wayland_keyboard_broadcast_modifiers (keyboard);
++  unsigned int active = 0;
++  for (const unsigned char *p = (const unsigned char *)text; *p; p++)
++    {
++      TrialKeystroke stroke = table[*p - 32];
++      trial_set_modifiers (keyboard, modifiers, active, stroke.modifiers);
++      active = stroke.modifiers;
++      trial_send_key (keyboard, stroke.key, TRUE);
++      trial_send_key (keyboard, stroke.key, FALSE);
++    }
++  trial_set_modifiers (keyboard, modifiers, active, 0);
++  keyboard->xkb_info.state = saved;
++  meta_wayland_keyboard_broadcast_modifiers (keyboard);
++  xkb_state_unref (state);
++  return TRUE;
++}
++
++typedef struct
++{
++  const char *name;
++  const char *physical_name;
++  xkb_keysym_t symbol;
++  xkb_keysym_t modifier;
++} TrialChord;
++
++static const TrialChord chords[] = {
++  { "Return", "RTRN", XKB_KEY_Return },
++  { "BackSpace", "BKSP", XKB_KEY_BackSpace },
++  { "Tab", "TAB", XKB_KEY_Tab },
++  { "Escape", "ESC", XKB_KEY_Escape },
++  { "Left", "LEFT", XKB_KEY_Left },
++  { "Right", "RGHT", XKB_KEY_Right },
++  { "Up", "UP", XKB_KEY_Up },
++  { "Down", "DOWN", XKB_KEY_Down },
++  { "Home", "HOME", XKB_KEY_Home },
++  { "End", "END", XKB_KEY_End },
++  { "Delete", "DELE", XKB_KEY_Delete },
++  { "Ctrl+a", NULL, XKB_KEY_a, XKB_KEY_Control_L },
++  { "Ctrl+z", NULL, XKB_KEY_z, XKB_KEY_Control_L },
++  { "Shift+Left", "LEFT", XKB_KEY_Left, XKB_KEY_Shift_L },
++  { "Shift+Right", "RGHT", XKB_KEY_Right, XKB_KEY_Shift_L },
++};
++
++gboolean
++meta_trial_keyboard_key (MetaWaylandKeyboard *keyboard,
++                         const char          *name)
++{
++  const TrialChord *chord = NULL;
++  MetaWaylandSeat *seat = meta_wayland_input_device_get_seat (META_WAYLAND_INPUT_DEVICE (keyboard));
++  struct xkb_keymap *map = keyboard->xkb_info.keymap;
++  if (seat == seat->compositor->seat || !map || wl_list_empty (&keyboard->focus_resource_list) || !name)
++    return FALSE;
++  for (guint i = 0; i < G_N_ELEMENTS (chords); i++)
++    if (g_str_equal (name, chords[i].name))
++      {
++        chord = &chords[i];
++        break;
++      }
++  if (!chord)
++    return FALSE;
++
++  struct xkb_state *saved = keyboard->xkb_info.state;
++  struct xkb_state *state = xkb_state_new (map);
++  if (!state)
++    return FALSE;
++  xkb_state_update_mask (state, 0, 0, 0, 0, 0, xkb_state_serialize_layout (saved, XKB_STATE_LAYOUT_EFFECTIVE));
++  xkb_keycode_t key = XKB_KEYCODE_INVALID;
++  if (chord->physical_name)
++    key = xkb_keymap_key_by_name (map, chord->physical_name);
++  else
++    for (xkb_keycode_t k = MAX (8, xkb_keymap_min_keycode (map)); k <= xkb_keymap_max_keycode (map); k++)
++      if (is_text_key (map, k) && xkb_state_key_get_one_sym (state, k) == chord->symbol)
++        {
++          key = k;
++          break;
++        }
++  if (key == XKB_KEYCODE_INVALID || key < 8 || xkb_state_key_get_one_sym (state, key) != chord->symbol)
++    goto unsupported;
++
++  xkb_keycode_t modifiers[2] = { XKB_KEYCODE_INVALID, XKB_KEYCODE_INVALID };
++  if (chord->modifier)
++    {
++      gboolean ctrl = chord->modifier == XKB_KEY_Control_L;
++      xkb_mod_index_t index = xkb_keymap_mod_get_index (map, ctrl ? XKB_MOD_NAME_CTRL : XKB_MOD_NAME_SHIFT);
++      modifiers[0] = xkb_keymap_key_by_name (map, ctrl ? "LCTL" : "LFSH");
++      if (index >= sizeof (xkb_mod_mask_t) * 8 || modifiers[0] == XKB_KEYCODE_INVALID ||
++          xkb_state_key_get_one_sym (state, modifiers[0]) != chord->modifier)
++        goto unsupported;
++      xkb_state_update_key (state, modifiers[0], XKB_KEY_DOWN);
++      if (xkb_state_serialize_mods (state, XKB_STATE_MODS_EFFECTIVE) != ((xkb_mod_mask_t) 1 << index) ||
++          xkb_state_key_get_one_sym (state, key) != chord->symbol)
++        goto unsupported;
++      xkb_state_update_key (state, modifiers[0], XKB_KEY_UP);
++    }
++
++  keyboard->xkb_info.state = state;
++  meta_wayland_keyboard_broadcast_modifiers (keyboard);
++  if (chord->modifier)
++    trial_set_modifiers (keyboard, modifiers, 0, 1);
++  trial_send_key (keyboard, key, TRUE);
++  trial_send_key (keyboard, key, FALSE);
++  if (chord->modifier)
++    trial_set_modifiers (keyboard, modifiers, 1, 0);
++  keyboard->xkb_info.state = saved;
++  meta_wayland_keyboard_broadcast_modifiers (keyboard);
++  xkb_state_unref (state);
++  return TRUE;
++
++unsupported:
++  xkb_state_unref (state);
++  return FALSE;
++}
++
++#define TRIAL_UNICODE_LENGTH 256
++#define TRIAL_MAP_KEYS 26
++#define TRIAL_MAP_COUNT ((TRIAL_UNICODE_LENGTH + TRIAL_MAP_KEYS - 1) / TRIAL_MAP_KEYS)
++
++/* The original evdev code of an ordinary letter is used for each synthetic
++ * symbol. Toolkits can keep their normal hardware-code to DOM-code mapping. */
++static const char *const text_key_names[TRIAL_MAP_KEYS] = {
++  "AD01", "AD02", "AD03", "AD04", "AD05", "AD06", "AD07", "AD08", "AD09", "AD10",
++  "AC01", "AC02", "AC03", "AC04", "AC05", "AC06", "AC07", "AC08", "AC09",
++  "AB01", "AB02", "AB03", "AB04", "AB05", "AB06", "AB07"
++};
++
++typedef struct
++{
++  guint first;
++  guint end;
++  guint n_symbols;
++  gunichar symbols[TRIAL_MAP_KEYS];
++  MetaAnonymousFile *file;
++} TrialUnicodeMap;
++
++typedef struct
++{
++  struct wl_resource *resource;
++  int fd[TRIAL_MAP_COUNT + 1];
++} TrialMapRecipient;
++
++static MetaAnonymousFile *
++compile_unicode_map (struct xkb_context    *context,
++                     const TrialUnicodeMap *chunk,
++                     const xkb_keycode_t    codes[TRIAL_MAP_KEYS])
++{
++  g_autoptr (GString) text = g_string_new ("xkb_keymap { xkb_keycodes \"routed\" { minimum=8; maximum=255;");
++  for (guint i = 0; i < chunk->n_symbols; i++)
++    g_string_append_printf (text, " <%s>=%u;", text_key_names[i], codes[i]);
++  g_string_append (text, " }; xkb_types \"routed\" { type \"ONE_LEVEL\" { modifiers=None;"
++                   " map[None]=Level1; level_name[Level1]=\"Any\"; }; };"
++                   " xkb_compatibility \"routed\" {}; xkb_symbols \"routed\" {");
++  for (guint i = 0; i < chunk->n_symbols; i++)
++    g_string_append_printf (text, " key <%s> { type=\"ONE_LEVEL\", [ U%04X ] };",
++                            text_key_names[i], chunk->symbols[i]);
++  g_string_append (text, " }; };");
++
++  struct xkb_keymap *map = xkb_keymap_new_from_string (
++    context, text->str, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
++  if (!map)
++    return NULL;
++  struct xkb_state *state = xkb_state_new (map);
++  gboolean valid = state != NULL;
++  for (guint i = 0; valid && i < chunk->n_symbols; i++)
++    valid = xkb_state_key_get_utf32 (state, codes[i]) == chunk->symbols[i];
++  MetaAnonymousFile *file = valid ?
++    meta_anonymous_file_new (text->len + 1, (const guint8 *) text->str) : NULL;
++  if (state)
++    xkb_state_unref (state);
++  xkb_keymap_unref (map);
++  return file;
++}
++
++gboolean
++meta_trial_keyboard_unicode (MetaWaylandKeyboard *keyboard, const char *text)
++{
++  MetaWaylandSeat *seat = meta_wayland_input_device_get_seat (META_WAYLAND_INPUT_DEVICE (keyboard));
++  if (seat == seat->compositor->seat || !keyboard->focus_surface || !keyboard->focus_surface->resource ||
++      !keyboard->xkb_info.keymap_rofile || !keyboard->xkb_info.keymap ||
++      wl_list_empty (&keyboard->focus_resource_list) || !text || !*text ||
++      strnlen (text, 1025) > 1024 || !g_utf8_validate (text, -1, NULL))
++    return FALSE;
++
++  TrialUnicodeMap chunks[TRIAL_MAP_COUNT] = {0};
++  guint length = 0;
++  guint count = 1;
++  guint8 indices[TRIAL_UNICODE_LENGTH];
++  for (const char *p = text; *p; p = g_utf8_next_char (p))
++    {
++      gunichar cp = g_utf8_get_char (p);
++      if (length == TRIAL_UNICODE_LENGTH || !g_unichar_isprint (cp) ||
++          (cp != ' ' && g_unichar_isspace (cp)) || g_unichar_type (cp) == G_UNICODE_PRIVATE_USE)
++        return FALSE;
++      TrialUnicodeMap *chunk = &chunks[count - 1];
++      guint index = 0;
++      while (index < chunk->n_symbols && chunk->symbols[index] != cp)
++        index++;
++      if (index == TRIAL_MAP_KEYS)
++        {
++          g_assert (count < TRIAL_MAP_COUNT);
++          chunk = &chunks[count++];
++          chunk->first = length;
++          index = 0;
++        }
++      if (index == chunk->n_symbols)
++        chunk->symbols[chunk->n_symbols++] = cp;
++      indices[length++] = index;
++      chunk->end = length;
++    }
++
++  xkb_keycode_t codes[TRIAL_MAP_KEYS];
++  for (guint i = 0; i < TRIAL_MAP_KEYS; i++)
++    {
++      codes[i] = xkb_keymap_key_by_name (keyboard->xkb_info.keymap, text_key_names[i]);
++      if (codes[i] < 8 || codes[i] > 255)
++        return FALSE;
++    }
++  struct xkb_context *context = xkb_context_new (XKB_CONTEXT_NO_DEFAULT_INCLUDES |
++                                                  XKB_CONTEXT_NO_ENVIRONMENT_NAMES);
++  if (!context)
++    return FALSE;
++  gboolean sent = FALSE;
++  g_autoptr (GArray) recipients = g_array_new (FALSE, TRUE, sizeof (TrialMapRecipient));
++  for (guint i = 0; i < count; i++)
++    if (!(chunks[i].file = compile_unicode_map (context, &chunks[i], codes)))
++      goto out;
++
++  /* Reserve all file descriptors, including an original map for each receiver,
++   * before delivering any part of the string. No seat-global keymap change. */
++  struct wl_client *client = wl_resource_get_client (keyboard->focus_surface->resource);
++  struct wl_resource *resource;
++  wl_resource_for_each (resource, &keyboard->focus_resource_list)
++    {
++      if (recipients->len >= 32 || wl_resource_get_client (resource) != client)
++        goto out;
++      TrialMapRecipient recipient = { .resource = resource };
++      for (guint i = 0; i < G_N_ELEMENTS (recipient.fd); i++) recipient.fd[i] = -1;
++      g_array_append_val (recipients, recipient);
++      TrialMapRecipient *r = &g_array_index (recipients, TrialMapRecipient, recipients->len - 1);
++      MetaAnonymousFileMapmode mode = wl_resource_get_version (resource) < 7 ?
++        META_ANONYMOUS_FILE_MAPMODE_SHARED : META_ANONYMOUS_FILE_MAPMODE_PRIVATE;
++      for (guint i = 0; i <= count; i++)
++        {
++          MetaAnonymousFile *file = i == count ? keyboard->xkb_info.keymap_rofile : chunks[i].file;
++          if ((r->fd[i] = meta_anonymous_file_open_fd (file, mode)) < 0)
++            goto out;
++        }
++    }
++
++  for (guint i = 0; i <= count; i++)
++    {
++      gboolean restore = i == count;
++      MetaAnonymousFile *file = restore ? keyboard->xkb_info.keymap_rofile : chunks[i].file;
++      for (guint j = 0; j < recipients->len; j++)
++        {
++          TrialMapRecipient *r = &g_array_index (recipients, TrialMapRecipient, j);
++          wl_keyboard_send_keymap (r->resource, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, r->fd[i],
++                                   meta_anonymous_file_size (file));
++          if (!restore)
++            wl_keyboard_send_modifiers (r->resource, wl_display_next_serial (seat->wl_display), 0, 0, 0, 0);
++        }
++      if (!restore)
++        for (guint pos = chunks[i].first; pos < chunks[i].end; pos++)
++          {
++            xkb_keycode_t key = codes[indices[pos]];
++            trial_send_key (keyboard, key, TRUE);
++            trial_send_key (keyboard, key, FALSE);
++          }
++    }
++  meta_wayland_keyboard_broadcast_modifiers (keyboard);
++  sent = TRUE;
++
++out:
++  for (guint j = 0; j < recipients->len; j++)
++    {
++      TrialMapRecipient *r = &g_array_index (recipients, TrialMapRecipient, j);
++      for (guint i = 0; i <= count; i++)
++        if (r->fd[i] >= 0)
++          meta_anonymous_file_close_fd (r->fd[i]);
++    }
++  for (guint i = 0; i < count; i++)
++    if (chunks[i].file)
++      meta_anonymous_file_free (chunks[i].file);
++  xkb_context_unref (context);
++  return sent;
++}
+--- a/src/wayland/meta-wayland-pointer.h
++++ b/src/wayland/meta-wayland-pointer.h
+@@ -109,3 +109,7 @@
+ gboolean meta_wayland_pointer_check_focus_serial (MetaWaylandPointer *pointer,
+                                                   struct wl_client   *client,
+                                                   uint32_t            serial);
++
++gboolean meta_wayland_pointer_route_client (MetaWaylandPointer *from,
++                                             MetaWaylandPointer *to,
++                                             struct wl_client *client);
+--- a/src/wayland/meta-wayland-pointer.c
++++ b/src/wayland/meta-wayland-pointer.c
+@@ -1600,3 +1600,31 @@
+ 
+   return TRUE;
+ }
++
++
++gboolean
++meta_wayland_pointer_route_client (MetaWaylandPointer *from,
++                                   MetaWaylandPointer *to,
++                                   struct wl_client *client)
++{
++  MetaWaylandPointerClient *devices;
++  struct wl_resource *resource;
++
++  devices = meta_wayland_pointer_get_pointer_client (from, client);
++  if (!devices || from->focus_client == devices ||
++      g_hash_table_contains (to->pointer_clients, client))
++    return FALSE;
++
++  struct wl_list *groups[] = {
++    &devices->pointer_resources, &devices->relative_pointer_resources,
++    &devices->swipe_gesture_resources, &devices->pinch_gesture_resources,
++    &devices->hold_gesture_resources,
++  };
++  for (size_t i = 0; i < G_N_ELEMENTS (groups); i++)
++    wl_resource_for_each (resource, groups[i])
++      wl_resource_set_user_data (resource, to);
++  g_hash_table_steal (from->pointer_clients, client);
++  g_hash_table_insert (to->pointer_clients, client, devices);
++  return TRUE;
++}
++
+--- a/src/wayland/meta-wayland-seat.c
++++ b/src/wayland/meta-wayland-seat.c
+@@ -25,6 +25,7 @@
+ #include "wayland/meta-wayland-private.h"
+ #include "wayland/meta-wayland-tablet-seat.h"
+ #include "wayland/meta-wayland-versions.h"
++#include "trial-seat.inc"
+ 
+ static gboolean meta_wayland_seat_handle_event_internal (MetaWaylandSeat    *seat,
+                                                          const ClutterEvent *event);
+@@ -44,7 +45,7 @@
+                   uint32_t id)
+ {
+   MetaWaylandSeat *seat = wl_resource_get_user_data (resource);
+-  MetaWaylandPointer *pointer = seat->pointer;
++  MetaWaylandPointer *pointer = device_seat_for_client (seat, client)->pointer;
+ 
+   meta_wayland_pointer_create_new_resource (pointer, client, resource, id);
+ }
+@@ -55,7 +56,7 @@
+                    uint32_t id)
+ {
+   MetaWaylandSeat *seat = wl_resource_get_user_data (resource);
+-  MetaWaylandKeyboard *keyboard = seat->keyboard;
++  MetaWaylandKeyboard *keyboard = device_seat_for_client (seat, client)->keyboard;
+ 
+   meta_wayland_keyboard_create_new_resource (keyboard, client, resource, id);
+ }
+@@ -181,6 +182,12 @@
+   uint32_t capabilities;
+ 
+   capabilities = lookup_device_capabilities (clutter_seat);
++  /* Headless desktops have no hardware until a test driver connects. */
++  if (private_trial_enabled () ||
++      (window_control_enabled () &&
++       meta_backend_is_headless (meta_context_get_backend (
++         meta_wayland_compositor_get_context (seat->compositor)))))
++    capabilities |= WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD;
+   meta_wayland_seat_set_capabilities (seat, capabilities);
+ }
+ 
+@@ -215,6 +222,7 @@
+   MetaWaylandSeat *seat = user_data;
+   ClutterInputCapabilities caps;
+ 
++  yield_to_human (seat, surface);
+   if (sequence)
+     {
+       if (surface != meta_wayland_touch_get_surface (seat->touch, sequence))
+@@ -275,7 +283,8 @@
+ 
+ static MetaWaylandSeat *
+ meta_wayland_seat_new (MetaWaylandCompositor *compositor,
+-                       struct wl_display     *display)
++                       struct wl_display     *display,
++                       gboolean               trial)
+ {
+   MetaWaylandSeat *seat;
+   MetaContext *context =
+@@ -305,13 +314,21 @@
+   meta_wayland_data_device_init (&seat->data_device, seat);
+   meta_wayland_data_device_primary_init (&seat->primary_data_device, seat);
+ 
+-  meta_wayland_seat_update_capabilities (seat, seat->clutter_seat);
+-  g_signal_connect (seat->clutter_seat, "device-added",
++  if (trial)
++    {
++      meta_wayland_seat_set_capabilities (seat, WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
++    }
++  else
++    {
++      meta_wayland_seat_update_capabilities (seat, seat->clutter_seat);
++      g_signal_connect (seat->clutter_seat, "device-added",
+                     G_CALLBACK (meta_wayland_seat_devices_updated), seat);
+   g_signal_connect (seat->clutter_seat, "device-removed",
+                     G_CALLBACK (meta_wayland_seat_devices_updated), seat);
+-
+-  wl_global_create (display, &wl_seat_interface, META_WL_SEAT_VERSION, seat, bind_seat);
++    }
++
++  if (!trial)
++    wl_global_create (display, &wl_seat_interface, META_WL_SEAT_VERSION, seat, bind_seat);
+ 
+   seat->tablet_seat =
+     meta_wayland_tablet_manager_ensure_seat (compositor->tablet_manager, seat);
+@@ -329,7 +346,11 @@
+ meta_wayland_seat_init (MetaWaylandCompositor *compositor)
+ {
+   compositor->seat = meta_wayland_seat_new (compositor,
+-                                            compositor->wayland_display);
++                                            compositor->wayland_display, FALSE);
++  if (window_control_enabled ())
++    for (guint i = 0; i < G_N_ELEMENTS (compositor->window_grants); i++)
++      compositor->window_grants[i].seat =
++        meta_wayland_seat_new (compositor, compositor->wayland_display, TRUE);
+ }
+ 
+ void
+@@ -472,7 +493,11 @@
+     case CLUTTER_TOUCH_UPDATE:
+     case CLUTTER_TOUCH_END:
+       if (meta_wayland_seat_has_touch (seat))
+-        meta_wayland_touch_update (seat->touch, event);
++        {
++          meta_wayland_touch_update (seat->touch, event);
++          yield_to_human (seat, meta_wayland_touch_get_surface (seat->touch,
++                           clutter_event_get_event_sequence (event)));
++        }
+       break;
+ 
+     default:
+@@ -552,6 +577,7 @@
+ meta_wayland_seat_set_input_focus (MetaWaylandSeat    *seat,
+                                    MetaWaylandSurface *surface)
+ {
++  yield_to_human (seat, surface);
+   if (seat->input_focus == surface)
+     return;
+ 
+@@ -593,6 +619,10 @@
+                                  float                 *x,
+                                  float                 *y)
+ {
++  if (surface && surface->resource &&
++      meta_wayland_window_grant_for_client (seat->compositor, wl_resource_get_client (surface->resource)))
++    return FALSE;
++
+   if (meta_wayland_seat_has_touch (seat))
+     {
+       ClutterEventSequence *sequence;
+--- a/src/wayland/meta-wayland.c
++++ b/src/wayland/meta-wayland.c
+@@ -797,6 +797,7 @@
+ 
+   g_clear_object (&compositor->dma_buf_manager);
+ 
++  meta_wayland_window_grants_finalize (compositor);
+   g_clear_pointer (&compositor->seat, meta_wayland_seat_free);
+   meta_wayland_tablet_manager_finalize (compositor);
+ 
+--- /dev/null
++++ b/src/wayland/trial-seat.inc
+@@ -0,0 +1,441 @@
++/* Disposable compositor experiment. Called only by its in-process shell picker. */
++#include "core/window-private.h"
++#include "compositor/meta-surface-actor.h"
++#include "meta/meta-window-actor.h"
++#include <linux/input-event-codes.h>
++
++META_EXPORT char *meta_trial_capture (MetaWindow *window);
++META_EXPORT gboolean meta_trial_click (MetaWindow *window, int x, int y);
++META_EXPORT gboolean meta_trial_drag (MetaWindow *window, int x1, int y1, int x2, int y2);
++META_EXPORT gboolean meta_trial_scroll (MetaWindow *window, int x, int y, int dx, int dy);
++gboolean meta_trial_keyboard_unicode (MetaWaylandKeyboard *keyboard, const char *text);
++META_EXPORT gboolean meta_trial_unicode (MetaWindow *window, const char *text);
++META_EXPORT gboolean meta_trial_key (MetaWindow *window, const char *name);
++META_EXPORT gboolean meta_trial_type (MetaWindow *window, const char *text);
++META_EXPORT void meta_trial_stop (MetaWindow *window);
++
++META_EXPORT gboolean meta_trial_begin (MetaWindow *window);
++META_EXPORT gboolean meta_trial_active (MetaWindow *window);
++META_EXPORT gboolean meta_trial_can_input (MetaWindow *window);
++
++static gboolean
++same_client (MetaWaylandSurface *surface, struct wl_client *client)
++{
++  return client && surface && surface->resource &&
++         wl_resource_get_client (surface->resource) == client;
++}
++
++MetaWaylandWindowGrant *
++meta_wayland_window_grant_for_client (MetaWaylandCompositor *compositor,
++                                      struct wl_client      *client)
++{
++  if (client)
++    for (guint i = 0; i < G_N_ELEMENTS (compositor->window_grants); i++)
++      if (compositor->window_grants[i].client == client)
++        return &compositor->window_grants[i];
++  return NULL;
++}
++
++static MetaWaylandWindowGrant *
++grant_for_surface (MetaWaylandSurface *surface)
++{
++  if (!surface || !surface->resource)
++    return NULL;
++  MetaWaylandWindowGrant *grant = meta_wayland_window_grant_for_client (
++    meta_wayland_surface_get_compositor (surface), wl_resource_get_client (surface->resource));
++  return grant && grant->surface == surface ? grant : NULL;
++}
++
++static void
++release_trial (MetaWaylandWindowGrant *grant)
++{
++  if (!grant->surface)
++    return;
++
++  if (grant->routed)
++    {
++      MetaWaylandSeat *trial = grant->seat;
++      MetaWaylandSeat *physical = trial->compositor->seat;
++      meta_wayland_keyboard_set_focus (trial->keyboard, NULL);
++      meta_wayland_keyboard_route_client (trial->keyboard, physical->keyboard, grant->client);
++      meta_wayland_pointer_route_client (trial->pointer, physical->pointer, grant->client);
++    }
++  g_clear_signal_handler (&grant->destroy_handler, grant->surface);
++  grant->client = NULL;
++  grant->surface = NULL;
++  grant->routed = FALSE;
++}
++
++void
++meta_wayland_window_grants_finalize (MetaWaylandCompositor *compositor)
++{
++  for (guint i = 0; i < G_N_ELEMENTS (compositor->window_grants); i++)
++    {
++      MetaWaylandWindowGrant *grant = &compositor->window_grants[i];
++      release_trial (grant);
++      g_clear_pointer (&grant->seat, meta_wayland_seat_free);
++    }
++}
++
++static void
++trial_target_destroyed (MetaWaylandSurface *surface, MetaWaylandWindowGrant *grant)
++{
++  release_trial (grant);
++}
++
++static gboolean
++private_trial_enabled (void)
++{
++  return g_strcmp0 (g_getenv ("NATIVE_WINDOW_CONTROL_TRIAL"), "1") == 0 &&
++         g_strcmp0 (g_getenv ("WAYLAND_DISPLAY"), "wayland-desktop-control") == 0;
++}
++
++static gboolean
++window_control_enabled (void)
++{
++  return g_strcmp0 (g_getenv ("NATIVE_WINDOW_CONTROL"), "1") == 0 ||
++         private_trial_enabled ();
++}
++
++gboolean
++meta_trial_begin (MetaWindow *window)
++{
++  MetaWaylandSurface *surface = meta_window_get_wayland_surface (window);
++  if (!surface || !surface->resource || meta_window_get_window_type (window) != META_WINDOW_NORMAL)
++    return FALSE;
++  MetaWaylandCompositor *compositor = meta_wayland_surface_get_compositor (surface);
++  struct wl_client *client = wl_resource_get_client (surface->resource);
++  if (meta_wayland_window_grant_for_client (compositor, client))
++    return FALSE;
++  for (guint i = 0; i < G_N_ELEMENTS (compositor->window_grants); i++)
++    {
++      MetaWaylandWindowGrant *grant = &compositor->window_grants[i];
++      if (!grant->seat || grant->surface)
++        continue;
++      grant->surface = surface;
++      grant->client = client;
++      grant->destroy_handler =
++        g_signal_connect (surface, "destroy", G_CALLBACK (trial_target_destroyed), grant);
++      return TRUE;
++    }
++  return FALSE;
++}
++
++gboolean
++meta_trial_active (MetaWindow *window)
++{
++  MetaWaylandSurface *surface = meta_window_get_wayland_surface (window);
++  return grant_for_surface (surface) != NULL;
++}
++
++static void
++yield_to_human (MetaWaylandSeat *seat, MetaWaylandSurface *surface)
++{
++  MetaWaylandCompositor *compositor = seat->compositor;
++  if (seat != compositor->seat || !surface || !surface->resource)
++    return;
++  MetaWaylandWindowGrant *grant = meta_wayland_window_grant_for_client (
++    compositor, wl_resource_get_client (surface->resource));
++  if (grant)
++    release_trial (grant);
++}
++
++static MetaWaylandSeat *
++device_seat_for_client (MetaWaylandSeat *seat, struct wl_client *client)
++{
++  MetaWaylandCompositor *compositor = seat->compositor;
++  MetaWaylandWindowGrant *grant = meta_wayland_window_grant_for_client (compositor, client);
++  if (grant && grant->routed)
++    return grant->seat;
++  return seat;
++}
++
++static gboolean
++route_trial_devices (MetaWaylandWindowGrant *grant)
++{
++  if (grant->routed)
++    return TRUE;
++
++  MetaWaylandSeat *trial = grant->seat;
++  MetaWaylandSeat *physical = trial->compositor->seat;
++  struct wl_client *client = grant->client;
++  MetaWaylandPointerClient *devices = meta_wayland_pointer_get_pointer_client (physical->pointer, client);
++  if (!devices || wl_list_empty (&devices->pointer_resources))
++    return FALSE;
++
++  if (!meta_wayland_pointer_route_client (physical->pointer, trial->pointer, client))
++    return FALSE;
++  if (!meta_wayland_keyboard_route_client (physical->keyboard, trial->keyboard, client))
++    {
++      meta_wayland_pointer_route_client (trial->pointer, physical->pointer, client);
++      return FALSE;
++    }
++  grant->routed = TRUE;
++  return TRUE;
++}
++
++static MetaWaylandSurface *
++trial_surface (MetaWindow *window, gboolean input)
++{
++  MetaWaylandSurface *surface = meta_window_get_wayland_surface (window);
++  MetaWaylandCompositor *compositor;
++  if (!surface || !surface->resource || meta_window_get_window_type (window) != META_WINDOW_NORMAL ||
++      meta_get_first_subsurface_node (&surface->applied_state))
++    return NULL;
++  compositor = meta_wayland_surface_get_compositor (surface);
++  MetaWaylandWindowGrant *grant = grant_for_surface (surface);
++  if (!grant)
++    return NULL;
++  if (input)
++    {
++      MetaWindow *focus = meta_display_get_focus_window (meta_window_get_display (window));
++      MetaWaylandSurface *other = focus ? meta_window_get_wayland_surface (focus) : NULL;
++      MetaWaylandPointer *physical = compositor->seat->pointer;
++      if (compositor->seat->touch->touches &&
++          g_hash_table_size (compositor->seat->touch->touches) > 0)
++        return NULL;
++      if (same_client (meta_wayland_pointer_get_focus_surface (physical), grant->client) ||
++          same_client (meta_wayland_pointer_get_current_surface (physical), grant->client) ||
++          same_client (meta_wayland_pointer_get_implicit_grab_surface (physical), grant->client))
++        return NULL;
++      if (!other || !other->resource ||
++          wl_resource_get_client (other->resource) == wl_resource_get_client (surface->resource))
++        return NULL;
++    }
++  return surface;
++}
++
++gboolean
++meta_trial_can_input (MetaWindow *window)
++{
++  return trial_surface (window, TRUE) != NULL;
++}
++
++static cairo_status_t
++trial_write (void *data, const unsigned char *bytes, unsigned int length)
++{
++  g_byte_array_append (data, bytes, length);
++  return CAIRO_STATUS_SUCCESS;
++}
++
++char *
++meta_trial_capture (MetaWindow *window)
++{
++  MetaWaylandSurface *s = trial_surface (window, FALSE);
++  if (!s || !meta_wayland_surface_get_actor (s)) { g_message ("Trial surface or actor unavailable"); return NULL; }
++  int w = meta_wayland_surface_get_width (s);
++  int h = meta_wayland_surface_get_height (s);
++  if (w < 1 || h < 1 || (guint64) w * h > 4194304)
++    return NULL;
++  MetaWindowActor *actor = META_WINDOW_ACTOR (meta_window_get_compositor_private (window));
++  if (!actor) return NULL;
++  cairo_surface_t *image = meta_window_actor_get_image (actor, NULL);
++  if (!image) { g_message ("Trial texture read unavailable"); return NULL; }
++  g_autoptr (GByteArray) data = g_byte_array_new ();
++  gboolean ok = cairo_image_surface_get_width (image) == w && cairo_image_surface_get_height (image) == h &&
++                cairo_surface_write_to_png_stream (image, trial_write, data) == CAIRO_STATUS_SUCCESS;
++  if (!ok) g_message ("Trial geometry image %dx%d, surface %dx%d",cairo_image_surface_get_width (image), cairo_image_surface_get_height (image), w,h);
++  cairo_surface_destroy (image);
++  return ok ? g_base64_encode (data->data, data->len) : NULL;
++}
++
++static MetaWaylandPointerClient *
++routed_pointer_at (MetaWindow          *window,
++                   int                  x,
++                   int                  y,
++                   MetaWaylandSurface **target,
++                   MetaWaylandSeat    **routed_seat)
++{
++  MetaWaylandSurface *surface = trial_surface (window, TRUE);
++  if (!surface || x < 0 || y < 0 ||
++      x >= meta_wayland_surface_get_width (surface) ||
++      y >= meta_wayland_surface_get_height (surface))
++    return NULL;
++
++  g_autoptr (MtkRegion) input = meta_wayland_surface_calculate_input_region (surface);
++  if (!input || !mtk_region_contains_point (input, x, y))
++    return NULL;
++
++  MetaWaylandWindowGrant *grant = grant_for_surface (surface);
++  if (!grant || !route_trial_devices (grant))
++    return NULL;
++
++  *target = surface;
++  *routed_seat = grant->seat;
++  MetaWaylandPointerClient *client = meta_wayland_pointer_get_pointer_client (
++    grant->seat->pointer, grant->client);
++  return client && !wl_list_empty (&client->pointer_resources) ? client : NULL;
++}
++
++gboolean
++meta_trial_click (MetaWindow *window, int x, int y)
++{
++  MetaWaylandSurface *s;
++  MetaWaylandSeat *seat;
++  MetaWaylandPointerClient *client = routed_pointer_at (window, x, y, &s, &seat);
++  if (!client)
++    return FALSE;
++  meta_wayland_keyboard_set_focus (seat->keyboard, s);
++  if (!meta_trial_keyboard_on_surface (seat->keyboard, s)) return FALSE;
++  struct wl_resource *r;
++  uint32_t now = g_get_monotonic_time () / 1000;
++  wl_resource_for_each (r, &client->pointer_resources)
++    {
++      wl_pointer_send_enter (r, wl_display_next_serial (seat->wl_display), s->resource, wl_fixed_from_int (x), wl_fixed_from_int (y));
++      wl_pointer_send_motion (r, now, wl_fixed_from_int (x), wl_fixed_from_int (y));
++      wl_pointer_send_button (r, wl_display_next_serial (seat->wl_display), now, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
++      if (wl_resource_get_version (r) >= WL_POINTER_FRAME_SINCE_VERSION) wl_pointer_send_frame (r);
++      wl_pointer_send_button (r, wl_display_next_serial (seat->wl_display), now, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
++      wl_pointer_send_leave (r, wl_display_next_serial (seat->wl_display), s->resource);
++      if (wl_resource_get_version (r) >= WL_POINTER_FRAME_SINCE_VERSION) wl_pointer_send_frame (r);
++    }
++  return TRUE;
++}
++
++gboolean
++meta_trial_drag (MetaWindow *window, int x1, int y1, int x2, int y2)
++{
++  MetaWaylandSurface *surface = trial_surface (window, TRUE);
++  if (!surface || x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0 ||
++      MAX (x1, x2) >= meta_wayland_surface_get_width (surface) ||
++      MAX (y1, y2) >= meta_wayland_surface_get_height (surface))
++    return FALSE;
++
++  const int dx = x2 - x1;
++  const int dy = y2 - y1;
++  const int distance = MAX (ABS (dx), ABS (dy));
++  if (distance == 0 || distance > 4096)
++    return FALSE;
++
++  /* Require the entire swept rectangle to lie in the surface's input region.
++   * A hole or a different subsurface cannot become an implicit drag target. */
++  MtkRectangle rect = { MIN (x1, x2), MIN (y1, y2), ABS (dx) + 1, ABS (dy) + 1 };
++  g_autoptr (MtkRegion) input = meta_wayland_surface_calculate_input_region (surface);
++  if (!input || mtk_region_contains_rectangle (input, &rect) != MTK_REGION_OVERLAP_IN)
++    return FALSE;
++  MetaWaylandSeat *seat;
++  MetaWaylandPointerClient *client = routed_pointer_at (window, x1, y1, &surface, &seat);
++  if (!client)
++    return FALSE;
++
++  struct wl_resource *pointer;
++  int steps = CLAMP ((distance + 7) / 8, 1, 32);
++  wl_resource_for_each (pointer, &client->pointer_resources)
++    {
++      const gboolean framed = wl_resource_get_version (pointer) >= WL_POINTER_FRAME_SINCE_VERSION;
++      guint32 now = g_get_monotonic_time () / 1000;
++      wl_pointer_send_enter (pointer, wl_display_next_serial (seat->wl_display), surface->resource,
++                             wl_fixed_from_int (x1), wl_fixed_from_int (y1));
++      wl_pointer_send_motion (pointer, now, wl_fixed_from_int (x1), wl_fixed_from_int (y1));
++      wl_pointer_send_button (pointer, wl_display_next_serial (seat->wl_display),
++                              now, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
++      if (framed) wl_pointer_send_frame (pointer);
++      for (int i = 1; i <= steps; i++)
++        {
++          now = g_get_monotonic_time () / 1000;
++          wl_pointer_send_motion (pointer, now,
++                                  wl_fixed_from_double (x1 + dx * ((double) i / steps)),
++                                  wl_fixed_from_double (y1 + dy * ((double) i / steps)));
++          if (framed) wl_pointer_send_frame (pointer);
++        }
++      wl_pointer_send_button (pointer, wl_display_next_serial (seat->wl_display),
++                              now, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
++      if (framed) wl_pointer_send_frame (pointer);
++      wl_pointer_send_leave (pointer, wl_display_next_serial (seat->wl_display), surface->resource);
++      if (framed) wl_pointer_send_frame (pointer);
++    }
++  return TRUE;
++}
++
++static void
++send_wheel_axis (struct wl_resource *pointer,
++                 uint32_t            time,
++                 uint32_t            axis,
++                 int                 steps)
++{
++  if (steps == 0)
++    return;
++
++  int version = wl_resource_get_version (pointer);
++  if (version >= WL_POINTER_AXIS_VALUE120_SINCE_VERSION)
++    wl_pointer_send_axis_value120 (pointer, axis, steps * 120);
++  else if (version >= WL_POINTER_AXIS_DISCRETE_SINCE_VERSION)
++    wl_pointer_send_axis_discrete (pointer, axis, steps);
++  wl_pointer_send_axis (pointer, time, axis, wl_fixed_from_int (steps * 10));
++}
++
++gboolean
++meta_trial_scroll (MetaWindow *window, int x, int y, int dx, int dy)
++{
++  MetaWaylandSurface *surface;
++  MetaWaylandSeat *seat;
++  if (dx < -10 || dx > 10 || dy < -10 || dy > 10 || (dx == 0 && dy == 0))
++    return FALSE;
++  MetaWaylandPointerClient *client = routed_pointer_at (window, x, y, &surface, &seat);
++  if (!client)
++    return FALSE;
++
++  const uint32_t now = g_get_monotonic_time () / 1000;
++  struct wl_resource *pointer;
++  wl_resource_for_each (pointer, &client->pointer_resources)
++    {
++      const int version = wl_resource_get_version (pointer);
++      wl_pointer_send_enter (pointer, wl_display_next_serial (seat->wl_display), surface->resource,
++                             wl_fixed_from_int (x), wl_fixed_from_int (y));
++      wl_pointer_send_motion (pointer, now, wl_fixed_from_int (x), wl_fixed_from_int (y));
++      if (version >= WL_POINTER_FRAME_SINCE_VERSION)
++        wl_pointer_send_frame (pointer);
++      if (version >= WL_POINTER_AXIS_SOURCE_SINCE_VERSION)
++        wl_pointer_send_axis_source (pointer, WL_POINTER_AXIS_SOURCE_WHEEL);
++      send_wheel_axis (pointer, now, WL_POINTER_AXIS_HORIZONTAL_SCROLL, dx);
++      send_wheel_axis (pointer, now, WL_POINTER_AXIS_VERTICAL_SCROLL, dy);
++      if (version >= WL_POINTER_FRAME_SINCE_VERSION)
++        wl_pointer_send_frame (pointer);
++      wl_pointer_send_leave (pointer, wl_display_next_serial (seat->wl_display), surface->resource);
++      if (version >= WL_POINTER_FRAME_SINCE_VERSION)
++        wl_pointer_send_frame (pointer);
++    }
++  return TRUE;
++}
++
++gboolean
++meta_trial_type (MetaWindow *window, const char *text)
++{
++  MetaWaylandSurface *surface = trial_surface (window, TRUE);
++  if (!surface)
++    return FALSE;
++  MetaWaylandSeat *seat = grant_for_surface (surface)->seat;
++  return meta_trial_keyboard_on_surface (seat->keyboard, surface) &&
++         meta_trial_keyboard_type_printable (seat->keyboard, text);
++}
++
++gboolean
++meta_trial_key (MetaWindow *window, const char *name)
++{
++  MetaWaylandSurface *surface = trial_surface (window, TRUE);
++  if (!surface)
++    return FALSE;
++  MetaWaylandSeat *seat = grant_for_surface (surface)->seat;
++  return meta_trial_keyboard_on_surface (seat->keyboard, surface) &&
++         meta_trial_keyboard_key (seat->keyboard, name);
++}
++
++gboolean
++meta_trial_unicode (MetaWindow *window, const char *text)
++{
++  MetaWaylandSurface *surface = trial_surface (window, TRUE);
++  if (!surface)
++    return FALSE;
++  MetaWaylandSeat *seat = grant_for_surface (surface)->seat;
++  return meta_trial_keyboard_on_surface (seat->keyboard, surface) &&
++         meta_trial_keyboard_unicode (seat->keyboard, text);
++}
++
++void
++meta_trial_stop (MetaWindow *window)
++{
++  MetaWaylandSurface *s = meta_window_get_wayland_surface (window);
++  MetaWaylandWindowGrant *grant = grant_for_surface (s);
++  if (grant)
++    release_trial (grant);
++}

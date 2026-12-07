@@ -1,0 +1,10 @@
+{
+  "name": "linux-native-computer-use",
+  "version": "0.1.0",
+  "description": "Choose one open Wayland window for a Codex turn on supported Debian 13 desktops.",
+  "os": ["linux"],
+  "cpu": ["x64"],
+  "bin": {"linux-native-computer-use": "bin/linux-native-computer-use"},
+  "files": ["bin/", "kit/"],
+  "publishConfig": {"access": "public", "tag": "latest", "registry": "https://registry.npmjs.org/"}
+}

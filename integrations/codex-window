@@ -1,0 +1,67 @@
+#!/usr/bin/python3 -I
+"""Operate one approved window using accessibility, a Qt bridge or a supported compositor."""
+
+import argparse
+import json
+import logging
+import os
+import sys
+from pathlib import Path
+
+from gi.repository import GLib
+
+release = Path(__file__).resolve().parent
+sys.path.insert(0, str(release))
+os.environ["DESKTOP_CONTROL_AGENT_DESKTOP"] = str(release / "agent-desktop")
+
+from desktop_control.codex_window import run
+from desktop_control.window_access import stop_window
+
+parser = argparse.ArgumentParser(prog="codex-window", description=__doc__,
+                                 epilog="Start a supported Qt Widgets app with codex-window launch APP [ARG ...]. Revoke a turn with codex-window stop [SESSION_ID].")
+try:
+    if sys.argv[1:2] == ["launch"]:
+        if len(sys.argv) < 3:
+            parser.error("Use codex-window launch APP [ARG ...]")
+        plugin_dir = release / "qt-plugins"
+        if not (plugin_dir / "generic" / "libnativewindowbridge.so").is_file():
+            parser.error("Install the Qt window bridge to launch visual-enabled applications")
+        env = dict(os.environ)
+        env["QT_QPA_PLATFORM"] = "wayland"
+        env["QT_LINUX_ACCESSIBILITY_ALWAYS_ON"] = "1"
+        env["QT_PLUGIN_PATH"] = os.pathsep.join(filter(None, [str(plugin_dir), env.get("QT_PLUGIN_PATH")]))
+        plugins = [s for s in env.get("QT_QPA_GENERIC_PLUGINS", "").split(",") if s and s != "native-window-bridge"]
+        env["QT_QPA_GENERIC_PLUGINS"] = ",".join([*plugins, "native-window-bridge"])
+        os.execvpe(sys.argv[2], sys.argv[2:], env)
+    if sys.argv[1:2] == ["stop"]:
+        parser.prog += " stop"
+        parser.add_argument("session_id", nargs="?")
+        result = stop_window(parser.parse_args(sys.argv[2:]).session_id)
+    else:
+        modes = parser.add_mutually_exclusive_group()
+        modes.add_argument("--compositor", action="store_true",
+                           help="Use the native picker on a desktop running the compositor trial")
+        modes.add_argument("--visual", action="store_true", help="Request window pixels, clicks and text in an opted-in Qt Widgets application")
+        parser.add_argument("--trace-actions", action="store_true",
+                            help="Log compositor operation outcomes without window content")
+        parser.add_argument("--prompt", required=True, help="Task for the selected window")
+        parser.add_argument("--timeout", type=int, default=180, help="Model turn timeout in seconds")
+        parser.add_argument("--pid", type=int, help="Only show windows belonging to this process")
+        bundled = Path("/usr/lib/chatgpt/resources/codex")
+        parser.set_defaults(codex=str(bundled) if bundled.is_file() else "codex", accessibility="vercel",
+                            monitor=None, window=None)
+        options = parser.parse_args()
+        if options.trace_actions:
+            if not options.compositor:
+                parser.error("--trace-actions requires --compositor")
+            logging.basicConfig(format="%(asctime)s %(message)s", level=logging.DEBUG)
+        if options.compositor:
+            if options.pid is not None:
+                parser.error("The compositor picker selects the window directly. Omit --pid.")
+            from desktop_control.compositor_trial import run as run_compositor
+            result = run_compositor(options.prompt, options.codex, timeout=options.timeout)
+        else:
+            result = run(options)
+    print(json.dumps(result, ensure_ascii=False))
+except (GLib.Error, LookupError, OSError, ValueError, RuntimeError) as error:
+    parser.exit(1, f"{error}\n")

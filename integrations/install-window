@@ -1,0 +1,104 @@
+#!/usr/bin/python3
+"""Install the window command and its pinned Vercel executable for the current user."""
+
+import argparse
+import hashlib
+import os
+import platform
+import shutil
+import tarfile
+import tempfile
+import urllib.request
+from pathlib import Path
+
+VERSION = "1.4.0"
+RELEASE = "https://github.com/vercel-labs/agent-desktop/releases/download"
+CHECKSUM = {
+    "x86_64": "f602cc8c33374a99bdb03d9af3ebe1abc36b0216d18c6914cb780960139cf6f3",
+    "aarch64": "40132c7eb6d9e4393137ba6a6700848c3114966cd75fea45618bbd72e0be898d",
+}
+
+
+def install(prefix, archive, bundle=None, qt_plugin=None):
+    import gi
+    for module, version in [("Gtk", "4.0"), ("Atspi", "2.0")]:
+        gi.require_version(module, version)
+    arch = platform.machine()
+    if arch not in CHECKSUM:
+        raise RuntimeError(f"No pinned Linux build for {arch}")
+    root = prefix / "share" / "native-linux-computer-use"
+    dest = prefix / "bin" / "codex-window"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if root.is_symlink() or root.stat().st_uid != os.getuid():
+        raise RuntimeError(f"Expected an installation directory owned by this user: {root}")
+    root.chmod(0o700)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if (dest.is_symlink() or dest.exists()) and not (
+        dest.is_symlink() and dest.resolve().parent.parent == root.resolve()
+    ):
+        raise RuntimeError(f"Another program already occupies {dest}")
+    src = Path(__file__).resolve().parent
+    with tempfile.TemporaryDirectory(dir=root) as staging:
+        stage = Path(staging)
+        if archive is None:
+            name = f"agent-desktop-v{VERSION}-{arch}-unknown-linux-gnu.tar.gz"
+            archive = stage / name
+            with urllib.request.urlopen(f"{RELEASE}/v{VERSION}/{name}", timeout=45) as response:
+                with archive.open("xb") as output:
+                    shutil.copyfileobj(response, output)
+        with archive.open("rb") as data:
+            if hashlib.file_digest(data, "sha256").hexdigest() != CHECKSUM[arch]:
+                raise ValueError("Vercel release archive checksum mismatch")
+        package = stage / "package"
+        modules = package / "desktop_control"
+        modules.mkdir(parents=True)
+        with tarfile.open(archive, "r:gz") as tar:
+            # The scoped adapter invokes only this binary's accessibility commands.
+            with tar.extractfile("agent-desktop") as source, (package / "agent-desktop").open("xb") as output:
+                shutil.copyfileobj(source, output)
+        (package / "agent-desktop").chmod(0o755)
+        if qt_plugin:
+            plugin_dir = package / "qt-plugins" / "generic"
+            plugin_dir.mkdir(parents=True)
+            shutil.copy2(qt_plugin, plugin_dir / "libnativewindowbridge.so")
+        for executable in ("codex-window", "sky-window"):
+            shutil.copy2(src / executable, package / executable)
+        shutil.copy2(src / "licenses" / "agent-desktop-LICENSE", package / "agent-desktop-LICENSE")
+        for path in (src.parent / "desktop_control").glob("*.py"):
+            shutil.copy2(path, modules / path.name)
+        digest = hashlib.sha256()
+        for path in sorted(package.rglob("*")):
+            if path.is_file():
+                digest.update(str(path.relative_to(package)).encode() + b"\x00")
+                digest.update(hashlib.sha256(path.read_bytes()).digest())
+        release = root / ("window-" + digest.hexdigest()[:20])
+        try:
+            package.rename(release)
+        except OSError:
+            if not (release / "codex-window").is_file():
+                raise
+        if bundle:
+            # A downloaded bundle can run in place once extracted on a compatible desktop.
+            bundle.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=bundle.parent) as output:
+                with tarfile.open(fileobj=output, mode="w:gz") as tar:
+                    for path in sorted(release.rglob("*")):
+                        if path.is_file() and "__pycache__" not in path.parts:
+                            tar.add(path, arcname=Path("codex-window") / path.relative_to(release), recursive=False)
+                output.flush()
+                os.link(output.name, bundle)
+                bundle.chmod(0o644)
+        link = stage / "entry"
+        link.symlink_to(release / "codex-window")
+        link.replace(dest)
+    print(dest)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prefix", type=Path, default=Path.home() / ".local")
+    parser.add_argument("--archive", type=Path, help="Use a local copy of the pinned Vercel release archive")
+    parser.add_argument("--bundle", type=Path, help="Also write a new portable tar.gz of the installed command")
+    parser.add_argument("--qt-plugin", type=Path, help="Also install the compiled Qt 6 Widgets window bridge")
+    args = parser.parse_args()
+    install(args.prefix.resolve(), args.archive, args.bundle, args.qt_plugin)

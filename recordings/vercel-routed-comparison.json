@@ -1,0 +1,301 @@
+{
+  "schema": 1,
+  "rows": [
+    {
+      "desktop": "GNOME",
+      "arm": "vercel",
+      "version": "agent-desktop 1.4.0",
+      "count": 12,
+      "text": "venue confirmed for friday",
+      "capture": {
+        "status": "PLATFORM_NOT_SUPPORTED"
+      },
+      "warmups": 2,
+      "samples": [
+        {
+          "observe_ms": 611.613,
+          "action_to_application_ms": 1058.197,
+          "observe_and_act_ms": 1669.845
+        },
+        {
+          "observe_ms": 585.597,
+          "action_to_application_ms": 955.553,
+          "observe_and_act_ms": 1541.186
+        },
+        {
+          "observe_ms": 418.754,
+          "action_to_application_ms": 1046.243,
+          "observe_and_act_ms": 1465.033
+        },
+        {
+          "observe_ms": 848.653,
+          "action_to_application_ms": 1883.342,
+          "observe_and_act_ms": 2732.029
+        },
+        {
+          "observe_ms": 563.465,
+          "action_to_application_ms": 1280.126,
+          "observe_and_act_ms": 1843.628
+        },
+        {
+          "observe_ms": 763.865,
+          "action_to_application_ms": 1631.373,
+          "observe_and_act_ms": 2395.274
+        },
+        {
+          "observe_ms": 638.468,
+          "action_to_application_ms": 1259.498,
+          "observe_and_act_ms": 1898.006
+        },
+        {
+          "observe_ms": 532.813,
+          "action_to_application_ms": 865.796,
+          "observe_and_act_ms": 1398.668
+        },
+        {
+          "observe_ms": 818.002,
+          "action_to_application_ms": 807.916,
+          "observe_and_act_ms": 1625.957
+        },
+        {
+          "observe_ms": 320.322,
+          "action_to_application_ms": 810.598,
+          "observe_and_act_ms": 1130.965
+        }
+      ],
+      "field_edit_ms": 1629.677,
+      "additional_capture_retries": null,
+      "foreground_characters": 232,
+      "foreground_retained_focus": true,
+      "monitor_ocr": [
+        "Confirm 12",
+        "venue confirmed for friday"
+      ],
+      "median_observe_and_act_ms": 1647.9
+    },
+    {
+      "desktop": "GNOME",
+      "arm": "routed",
+      "version": "codex-window compositor dispatch",
+      "count": 12,
+      "text": "venue confirmed for friday",
+      "capture": {
+        "status": "captured",
+        "width": 642,
+        "height": 699,
+        "has_target_colour": true,
+        "has_peer_colour": false
+      },
+      "warmups": 2,
+      "samples": [
+        {
+          "observe_ms": 293.768,
+          "action_to_application_ms": 225.82,
+          "observe_and_act_ms": 519.623
+        },
+        {
+          "observe_ms": 208.878,
+          "action_to_application_ms": 229.919,
+          "observe_and_act_ms": 438.832
+        },
+        {
+          "observe_ms": 186.657,
+          "action_to_application_ms": 193.816,
+          "observe_and_act_ms": 380.506
+        },
+        {
+          "observe_ms": 199.291,
+          "action_to_application_ms": 681.858,
+          "observe_and_act_ms": 881.189
+        },
+        {
+          "observe_ms": 279.759,
+          "action_to_application_ms": 354.936,
+          "observe_and_act_ms": 634.733
+        },
+        {
+          "observe_ms": 236.792,
+          "action_to_application_ms": 162.274,
+          "observe_and_act_ms": 399.121
+        },
+        {
+          "observe_ms": 199.336,
+          "action_to_application_ms": 260.076,
+          "observe_and_act_ms": 459.444
+        },
+        {
+          "observe_ms": 327.607,
+          "action_to_application_ms": 164.541,
+          "observe_and_act_ms": 492.188
+        },
+        {
+          "observe_ms": 245.105,
+          "action_to_application_ms": 226.799,
+          "observe_and_act_ms": 471.941
+        },
+        {
+          "observe_ms": 404.028,
+          "action_to_application_ms": 332.258,
+          "observe_and_act_ms": 736.32
+        }
+      ],
+      "field_edit_ms": 498.935,
+      "additional_capture_retries": 0,
+      "foreground_characters": 80,
+      "foreground_retained_focus": true,
+      "monitor_ocr": [
+        "Confirm 12",
+        "venue confirmed for friday"
+      ],
+      "median_observe_and_act_ms": 482.06
+    },
+    {
+      "desktop": "KDE",
+      "arm": "routed",
+      "version": "codex-window compositor dispatch",
+      "count": 12,
+      "text": "venue confirmed for friday",
+      "capture": {
+        "status": "captured",
+        "width": 497,
+        "height": 517,
+        "has_target_colour": true,
+        "has_peer_colour": false
+      },
+      "warmups": 2,
+      "samples": [
+        {
+          "observe_ms": 133.394,
+          "action_to_application_ms": 37.942,
+          "observe_and_act_ms": 171.371
+        },
+        {
+          "observe_ms": 155.448,
+          "action_to_application_ms": 45.023,
+          "observe_and_act_ms": 200.611
+        },
+        {
+          "observe_ms": 143.084,
+          "action_to_application_ms": 37.741,
+          "observe_and_act_ms": 180.86
+        },
+        {
+          "observe_ms": 157.381,
+          "action_to_application_ms": 48.492,
+          "observe_and_act_ms": 205.914
+        },
+        {
+          "observe_ms": 199.093,
+          "action_to_application_ms": 59.529,
+          "observe_and_act_ms": 258.655
+        },
+        {
+          "observe_ms": 124.264,
+          "action_to_application_ms": 16.052,
+          "observe_and_act_ms": 141.893
+        },
+        {
+          "observe_ms": 147.748,
+          "action_to_application_ms": 64.445,
+          "observe_and_act_ms": 212.227
+        },
+        {
+          "observe_ms": 142.135,
+          "action_to_application_ms": 56.582,
+          "observe_and_act_ms": 198.758
+        },
+        {
+          "observe_ms": 114.688,
+          "action_to_application_ms": 45.66,
+          "observe_and_act_ms": 160.387
+        },
+        {
+          "observe_ms": 135.398,
+          "action_to_application_ms": 64.954,
+          "observe_and_act_ms": 200.385
+        }
+      ],
+      "field_edit_ms": 181.357,
+      "additional_capture_retries": 0,
+      "foreground_characters": 140,
+      "foreground_retained_focus": true,
+      "monitor_ocr": [
+        "Confirm 12",
+        "venue confirmed for friday"
+      ],
+      "median_observe_and_act_ms": 199.57
+    },
+    {
+      "desktop": "KDE",
+      "arm": "vercel",
+      "version": "agent-desktop 1.4.0",
+      "count": 12,
+      "text": "venue confirmed for friday",
+      "capture": {
+        "status": "PLATFORM_NOT_SUPPORTED"
+      },
+      "warmups": 2,
+      "samples": [
+        {
+          "observe_ms": 881.163,
+          "action_to_application_ms": 1889.839,
+          "observe_and_act_ms": 2771.039
+        },
+        {
+          "observe_ms": 671.858,
+          "action_to_application_ms": 1582.972,
+          "observe_and_act_ms": 2254.886
+        },
+        {
+          "observe_ms": 905.018,
+          "action_to_application_ms": 1400.809,
+          "observe_and_act_ms": 2305.864
+        },
+        {
+          "observe_ms": 1017.309,
+          "action_to_application_ms": 2317.085,
+          "observe_and_act_ms": 3334.454
+        },
+        {
+          "observe_ms": 966.988,
+          "action_to_application_ms": 1982.877,
+          "observe_and_act_ms": 2949.917
+        },
+        {
+          "observe_ms": 842.195,
+          "action_to_application_ms": 1895.347,
+          "observe_and_act_ms": 2737.579
+        },
+        {
+          "observe_ms": 616.91,
+          "action_to_application_ms": 1452.795,
+          "observe_and_act_ms": 2069.739
+        },
+        {
+          "observe_ms": 653.156,
+          "action_to_application_ms": 1595.919,
+          "observe_and_act_ms": 2249.109
+        },
+        {
+          "observe_ms": 539.53,
+          "action_to_application_ms": 1242.693,
+          "observe_and_act_ms": 1782.273
+        },
+        {
+          "observe_ms": 753.243,
+          "action_to_application_ms": 2084.036,
+          "observe_and_act_ms": 2837.485
+        }
+      ],
+      "field_edit_ms": 1586.734,
+      "additional_capture_retries": null,
+      "foreground_characters": 480,
+      "foreground_retained_focus": true,
+      "monitor_ocr": [
+        "Confirm 12",
+        "venue confirmed for friday"
+      ],
+      "median_observe_and_act_ms": 2521.72
+    }
+  ]
+}

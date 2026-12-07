@@ -1,0 +1,258 @@
+#!/usr/bin/python3
+"""Run and record a second GNOME desktop with the packaged single-window backend."""
+import argparse
+import fcntl
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import secrets
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+DISPLAY_SIZE = "1200x650"
+EXTENSION = "window-trial@native-desktop-control"
+SYSTEM_LIB = Path("/usr/lib/x86_64-linux-gnu/libmutter-16.so.0")
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def launch(stack, lab, env, name, command):
+    log = stack.enter_context((lab / (name + ".log")).open("w"))
+    process = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+    stack.callback(stop, process)
+    return process
+
+
+def wait_socket(path, process):
+    for _ in range(180):
+        if process.poll() is not None:
+            raise RuntimeError(f"Process exited before {path} was ready")
+        if path.is_socket():
+            return
+        time.sleep(.1)
+    raise TimeoutError(f"Timed out waiting for {path}")
+
+
+def install_recording_actions(lab):
+    applications = lab / "data/applications"
+    applications.mkdir(exist_ok=True, parents=True)
+    program = str(Path(__file__).resolve())
+    # Desktop entry Exec arguments have their own quoting and field-code rules.
+    def argument(value):
+        value = (str(value).replace("%", "%%").replace("\\", "\\\\")
+                 .replace('"', '\\"').replace("$", "\\$").replace("`", "\\`"))
+        return '"' + value.replace("\\", "\\\\") + '"'
+
+    for mode, title, icon in (("record-test", "Record window test", "media-record"),
+                               ("stop-recording", "Stop window recording", "media-playback-stop")):
+        command = " ".join(argument(part) for part in (program, mode, lab))
+        (applications / f"org.example.WindowControl.{mode}.desktop").write_text(
+            f"[Desktop Entry]\nType=Application\nName={title}\nExec={command}\nIcon={icon}\n"
+            "Categories=Utility;\nTerminal=false\nStartupNotify=false\n")
+
+
+def start(package_root):
+    private = package_root / "usr/lib/x86_64-linux-gnu/native-window-control/gnome"
+    library = (private / "libmutter-16.so.0").resolve(strict=True)
+    typelib = (private / "typelib/WindowTrial-1.0.typelib").resolve(strict=True)
+    extension = (package_root / "usr/share/gnome-shell/extensions" / EXTENSION).resolve(strict=True)
+    lab = Path(tempfile.mkdtemp(prefix="codex-window-lab.", dir="/tmp"))
+    print(f"Session directory: {lab}", flush=True)
+    runtime = lab / "runtime"
+    for name in ("runtime", "cache", "config", "data", "state"):
+        (lab / name).mkdir(mode=0o700)
+    install_recording_actions(lab)
+    plugins = lab / "data/gnome-shell/extensions"
+    plugins.mkdir(parents=True)
+    (plugins / EXTENSION).symlink_to(extension, target_is_directory=True)
+    number = next(n for n in range(90, 200) if not Path(f"/tmp/.X11-unix/X{n}").exists()
+                  and not Path(f"/tmp/.X{n}-lock").exists())
+    display = f":{number}"
+    auth = lab / "display.auth"
+    auth.touch(mode=0o600)
+    subprocess.run(["xauth", "-f", auth, "-q"], input=f"add {display} . {secrets.token_hex(16)}\n",
+                   text=True, check=True)
+    private_env = {
+        "DISPLAY": display, "XAUTHORITY": str(auth), "XDG_RUNTIME_DIR": str(runtime),
+        "XDG_CURRENT_DESKTOP": "GNOME", "XDG_SESSION_TYPE": "wayland",
+        "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime}/bus", "WAYLAND_DISPLAY": "wayland-codex-lab",
+        "GSETTINGS_BACKEND": "keyfile", "GSK_RENDERER": "cairo", "GIO_USE_VFS": "local",
+        "GVFS_DISABLE_FUSE": "1", "PIPEWIRE_RUNTIME_DIR": str(runtime), "PIPEWIRE_REMOTE": "pipewire-0",
+        "GTK_A11Y": "atspi", "GDK_BACKEND": "wayland", "QT_QPA_PLATFORM": "wayland",
+        **{f"XDG_{var}_HOME": str(lab / var.lower()) for var in ("CONFIG", "DATA", "CACHE", "STATE")},
+    }
+    env = client_env(private_env)
+    with ExitStack() as stack:
+        display_server = launch(stack, lab, os.environ, "xephyr", [
+            "Xephyr", display, "-screen", DISPLAY_SIZE, "-no-host-grab", "-nolisten", "tcp", "-auth", auth,
+            "-title", "Codex · isolated GNOME desktop",
+        ])
+        wait_socket(Path(f"/tmp/.X11-unix/X{number}"), display_server)
+        bus = launch(stack, lab, env, "bus", [
+            "dbus-daemon", "--session", "--nofork", f"--address={private_env['DBUS_SESSION_BUS_ADDRESS']}",
+        ])
+        wait_socket(runtime / "bus", bus)
+        subprocess.run(["gsettings", "set", "org.gnome.shell", "enabled-extensions", f"['{EXTENSION}']"],
+                       env=env, check=True)
+        pw = launch(stack, lab, env, "pipewire", ["pipewire"])
+        wait_socket(runtime / "pipewire-0", pw)
+        launch(stack, lab, env, "wireplumber", ["wireplumber", "--profile=policy"])
+        shell_env = dict(env, GI_TYPELIB_PATH=f"{typelib.parent}:/usr/lib/x86_64-linux-gnu/mutter-16",
+                         NATIVE_WINDOW_CONTROL="1", MUTTER_DEBUG_DUMMY_MODE_SPECS=DISPLAY_SIZE)
+        shell = launch(stack, lab, shell_env, "shell", [
+            "bwrap", "--die-with-parent", "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc",
+            "--bind", lab, lab, "--ro-bind", library, SYSTEM_LIB.resolve(strict=True), "--",
+            "gnome-shell", "--wayland", "--nested", "--no-x11", "--sm-disable",
+            "--wayland-display=" + env["WAYLAND_DISPLAY"],
+        ])
+        wait_socket(runtime / env["WAYLAND_DISPLAY"], shell)
+        for _ in range(100):
+            check = subprocess.run(["gdbus", "call", "--session", "--timeout", "1", "--dest", "org.gnome.Shell",
+                                    "--object-path", "/WindowControlTrial", "--method",
+                                    "org.example.Mutter.WindowControlTrial.State"], capture_output=True, env=env)
+            if check.returncode == 0 and b"'closed'" in check.stdout:
+                break
+            if shell.poll() is not None:
+                raise RuntimeError(f"GNOME exited. See {lab}/shell.log")
+            time.sleep(.15)
+        else:
+            raise RuntimeError(f"The picker did not start. See {lab}/shell.log")
+        state = lab / "session.json"
+        state.write_text(json.dumps({"xephyr": display_server.pid, "env": private_env}))
+        stack.callback(state.unlink, missing_ok=True)
+        print(f"Ready. Run an app: nested-gnome run {lab} COMMAND [ARG ...]", flush=True)
+        print(f"Record this display: nested-gnome record {lab} OUTPUT.mp4", flush=True)
+        while display_server.poll() is None and shell.poll() is None:
+            time.sleep(.4)
+
+
+def client_env(values):
+    env = dict(os.environ)
+    for variable in ("AT_SPI_BUS_ADDRESS", "SESSION_MANAGER", "XDG_SESSION_ID", "DBUS_STARTER_ADDRESS",
+                     "DBUS_STARTER_BUS_TYPE"):
+        env.pop(variable, None)
+    return dict(env, **values)
+
+
+def live_environment(directory):
+    lab = directory.resolve(strict=True)
+    if lab.stat().st_uid != os.getuid() or lab.stat().st_mode & 0o077:
+        raise ValueError("Expected the private directory created by nested-gnome start")
+    state = json.loads((lab / "session.json").read_text())
+    command = Path(f"/proc/{int(state['xephyr'])}/cmdline").read_bytes().split(b"\0")
+    auth = str(lab / "display.auth")
+    if command[0] != b"Xephyr" or os.fsencode(auth) not in command or state["env"]["XAUTHORITY"] != auth:
+        raise ValueError("The session's private X display has closed")
+    return client_env(state["env"])
+
+
+def suggested_output(lab):
+    destination = Path.home() / "Videos"
+    destination.mkdir(exist_ok=True)
+    stem = "Codex window test " + lab.name.removeprefix("codex-window-lab.")
+    candidate = destination / (stem + ".mp4")
+    number = 1
+    while candidate.exists():
+        number += 1
+        candidate = destination / f"{stem} ({number}).mp4"
+    return candidate
+
+
+def notify(env, title, body):
+    subprocess.run(["gdbus", "call", "--session", "--timeout", "2",
+                    "--dest", "org.freedesktop.Notifications", "--object-path", "/org/freedesktop/Notifications",
+                    "--method", "org.freedesktop.Notifications.Notify", "Window control", "0", "media-record",
+                    title, body, "[]", "{}", "3000"], env=env, capture_output=True)
+
+
+def stop_recording(lab, env):
+    try:
+        state = json.loads((lab / "recording.json").read_text())
+        pid = state["pid"]
+        descriptor = os.pidfd_open(pid)
+    except (FileNotFoundError, ProcessLookupError):
+        notify(env, "Window test", "No recording is active.")
+        return
+    try:
+        try:
+            args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        except FileNotFoundError:
+            return
+        if args[0] == b"ffmpeg" and os.fsencode(state["output"]) in args and os.fsencode(env["DISPLAY"] + ".0") in args:
+            signal.pidfd_send_signal(descriptor, signal.SIGINT)
+    finally:
+        os.close(descriptor)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_subparsers(dest="mode", required=True)
+    launch_parser = modes.add_parser("start", help="open an isolated GNOME window on the current desktop")
+    launch_parser.add_argument("--package-root", type=Path, default=Path("/"),
+                               help="root with the extracted Debian GNOME package (default: installed package)")
+    run_parser = modes.add_parser("run", help="open an application on the existing private desktop")
+    run_parser.add_argument("directory", type=Path)
+    run_parser.add_argument("command", nargs=argparse.REMAINDER)
+    record_parser = modes.add_parser("record", help="record only the nested display; Ctrl+C finishes the MP4")
+    record_parser.add_argument("directory", type=Path)
+    record_parser.add_argument("output", type=Path)
+    for mode in ("record-test", "stop-recording"):
+        action = modes.add_parser(mode, help="start or stop the private desktop recording")
+        action.add_argument("directory", type=Path)
+    args = parser.parse_args()
+    if args.mode == "start":
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        start(args.package_root.resolve())
+        return
+    env = live_environment(args.directory)
+    if args.mode == "run":
+        if not args.command:
+            parser.error("run requires a command")
+        os.execvpe(args.command[0], args.command, env)
+    lab = args.directory.resolve()
+    if args.mode == "stop-recording":
+        stop_recording(lab, env)
+        return
+    lock = os.open(lab / "record.lock", os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        notify(env, "Window test", "A recording is already active.")
+        return
+    output = suggested_output(lab) if args.mode == "record-test" else args.output.absolute()
+    if output.exists():
+        raise FileExistsError(output)
+    os.set_inheritable(lock, True)
+    state = json.dumps({"pid": os.getpid(), "output": str(output)})
+    temporary_state = lab / "recording.tmp"
+    temporary_state.write_text(state)
+    temporary_state.replace(lab / "recording.json")
+    if args.mode == "record-test":
+        notify(env, "Recording this test desktop", "Choose Stop window recording to finish early.")
+    os.execvpe("ffmpeg", [
+        "ffmpeg", "-nostdin", "-hide_banner", "-n", "-f", "x11grab", "-framerate", "15",
+        "-video_size", DISPLAY_SIZE, "-draw_mouse", "1", "-i", env["DISPLAY"] + ".0", "-t", "180",
+        "-an", "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "22",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(output),
+    ], env)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
+        sys.exit(str(exc))

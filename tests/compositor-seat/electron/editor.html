@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Electron window</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; padding: 14px; gap: 6px; font: 16px sans-serif; color: #243741; }
+  h1 { background: #225d7e; color: white; font: 22px sans-serif; padding: 10px 12px; margin: 0 0 4px; }
+  input, textarea { font: 19px sans-serif; padding: 8px; }
+  textarea { flex: 1; min-height: 30px; }
+</style>
+<h1>Electron document</h1>
+<label for="draft">Unsaved draft</label>
+<input id="draft" value="unsaved draft" autofocus>
+<label for="confirmation">Venue confirmation</label>
+<textarea id="confirmation"></textarea>
+</html>

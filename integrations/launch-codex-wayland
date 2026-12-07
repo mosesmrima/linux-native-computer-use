@@ -1,0 +1,56 @@
+#!/usr/bin/python3 -I
+"""Start a separate Codex desktop profile with the local Wayland integration installed."""
+
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--app", type=Path, default=Path("/usr/lib/chatgpt/ChatGPT"),
+                        help="Path to the installed desktop executable or a private copy")
+    parser.add_argument("--profile", type=Path,
+                        default=Path.home() / ".local/share/native-linux-computer-use/desktop-preview",
+                        help="Parent directory for the separate Codex and Electron profiles")
+    args = parser.parse_args()
+    app = args.app.resolve()
+    cli = app.parent / "resources/codex"
+    marketplace = Path(__file__).resolve().parent / "codex-marketplace"
+    host_path = shutil.which("codex-window") or str(Path.home() / ".local/bin/codex-window")
+    host = Path(host_path).resolve()
+    sky = host.with_name("sky-window")
+    if not all(os.access(path, os.X_OK) for path in (app, cli, host, sky)):
+        parser.error("Install the Codex desktop app and codex-window host before launching")
+    if not (marketplace / ".agents/plugins/marketplace.json").is_file():
+        parser.error("Keep the codex-marketplace directory alongside this launcher")
+    sys.path.insert(0, str(host.parent))
+    from desktop_control.compositor_trial import WindowGrant
+    # A read-only probe on a fresh connection also detects a stale session bus.
+    grant = WindowGrant()
+    try:
+        grant.call("State")
+    finally:
+        grant.bus.close_sync(None)
+    profile = args.profile.resolve()
+    profile.mkdir(mode=0o700, parents=True, exist_ok=True)
+    engine = profile / "codex"
+    electron = profile / "electron"
+    engine.mkdir(mode=0o700, exist_ok=True)
+    electron.mkdir(mode=0o700, exist_ok=True)
+    env = dict(os.environ, CODEX_HOME=str(engine), CODEX_ELECTRON_USER_DATA_PATH=str(electron),
+               OAI_SKY_LINUX_BIN=str(sky), PATH=os.pathsep.join((str(host.parent), os.environ["PATH"])))
+    subprocess.run([cli, "plugin", "marketplace", "add", marketplace], check=True, env=env)
+    subprocess.run([cli, "plugin", "add", "computer@native-wayland"], check=True, env=env)
+    os.execve(app, [str(app), "--ozone-platform=wayland", f"--user-data-dir={electron}"], env)
+
+
+if __name__ == "__main__":
+    from gi.repository import GLib
+    try:
+        main()
+    except (GLib.Error, OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Could not launch the Wayland preview: {error}")
