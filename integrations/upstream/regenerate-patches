@@ -12,8 +12,21 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 work="$root/build/upstream"
 splitter="$root/integrations/upstream/split_series.py"
 trailer="Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+# The tags must still name the commits the pinned patches were made against;
+# a moved or re-created upstream tag stops the run instead of silently
+# changing the base of the series.
+mutter_tag=48.7
+mutter_commit=f4abb824fe7c5026a109f3c5432ae2434a994f19
+kwin_tag=v6.3.6
+kwin_commit=b8de4329447824b1b1e7a36b3a57acfd069f1423
+
 rebase=0
-[ "${1:-}" = "--rebase" ] && rebase=1
+case "${1:-}" in
+    "") ;;
+    --rebase) rebase=1 ;;
+    *) echo "usage: $0 [--rebase]" >&2; exit 2 ;;
+esac
+[ "$#" -le 1 ] || { echo "usage: $0 [--rebase]" >&2; exit 2; }
 
 # Fixed identity and dates keep the generated files byte-stable between runs.
 # The default is the project's public GitHub identity; set UPSTREAM_AUTHOR_NAME
@@ -32,6 +45,13 @@ ensure_clone() { # name url
         git clone --quiet --filter=blob:none --no-checkout "$2" "$work/$1"
     fi
     git -C "$work/$1" fetch --quiet --tags origin
+}
+
+verify_tag() { # name tag commit
+    actual=$(git -C "$work/$1" rev-parse --verify --quiet "refs/tags/$2^{commit}") || {
+        echo "regenerate-patches: tag $2 not found in $1" >&2; exit 1; }
+    [ "$actual" = "$3" ] || {
+        echo "regenerate-patches: $1 tag $2 is $actual, expected $3" >&2; exit 1; }
 }
 
 start_branch() { # name tag branch
@@ -94,16 +114,19 @@ try_rebase() { # name series-branch upstream-branch tag
 ensure_clone mutter https://gitlab.gnome.org/GNOME/mutter.git
 ensure_clone kwin https://invent.kde.org/plasma/kwin.git
 
-start_branch mutter 48.7 window-control-48.7
-split mutter integrations/upstream/mutter-series.json native/mutter-window-control/mutter-48.7.patch
-export_series mutter 48.7
+verify_tag mutter "$mutter_tag" "$mutter_commit"
+verify_tag kwin "$kwin_tag" "$kwin_commit"
 
-start_branch kwin v6.3.6 window-control-6.3.6
+start_branch mutter "$mutter_commit" window-control-48.7
+split mutter integrations/upstream/mutter-series.json native/mutter-window-control/mutter-48.7.patch
+export_series mutter "$mutter_commit"
+
+start_branch kwin "$kwin_commit" window-control-6.3.6
 split kwin integrations/upstream/kwin-series.json native/kwin-window-control/kwin-6.3.6.patch
 add_kwin_plugin
-export_series kwin v6.3.6
+export_series kwin "$kwin_commit"
 
 if [ "$rebase" -eq 1 ]; then
-    try_rebase mutter window-control-48.7 main 48.7
-    try_rebase kwin window-control-6.3.6 master v6.3.6
+    try_rebase mutter window-control-48.7 main "$mutter_commit"
+    try_rebase kwin window-control-6.3.6 master "$kwin_commit"
 fi

@@ -177,7 +177,8 @@ integrations/upstream/regenerate-patches --rebase   # also replays onto upstream
 ```
 
 The script clones Mutter and KWin blob-less into `build/upstream/`, checks
-out the exact tags we patch (48.7 and v6.3.6), splits
+that the tags we patch (48.7 and v6.3.6) still name the pinned commits
+(`f4abb824f…`, `b8de432944…`; it stops if a tag moved), checks those out, splits
 `native/mutter-window-control/mutter-48.7.patch` and
 `native/kwin-window-control/kwin-6.3.6.patch` into the commits described by
 `integrations/upstream/{mutter,kwin}-series.json` using

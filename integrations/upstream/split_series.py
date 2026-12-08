@@ -143,11 +143,24 @@ def plan_file(path: str, orig: Sequence[str] | None, final: Sequence[str], rules
     return FilePlan(path, frozen_orig, tuple(final), opcodes, tuple(deletion), tuple(insertion))
 
 
+def _checked_path(path: str) -> str:
+    parts = Path(path).parts
+    if not path or Path(path).is_absolute() or ".." in parts or (parts and parts[0] == ".git"):
+        raise ValueError(f"refusing unsafe path in patch: {path!r}")
+    return path
+
+
 def patch_paths(patch_text: str) -> tuple[str, ...]:
+    """Target paths of a unified diff; file deletions and unsafe paths are refused."""
     paths = []
-    for line in patch_text.splitlines():
+    lines = patch_text.split("\n")
+    for previous, line in zip(["", *lines], lines, strict=False):
+        if not previous.startswith("--- "):
+            continue  # a "+++" line is only a header right after a "---" line
+        if line.startswith("+++ /dev/null"):
+            raise ValueError(f"file deletions are not supported: {previous[4:].strip()!r}")
         if line.startswith("+++ b/"):
-            paths.append(line[len("+++ b/"):].split("\t")[0])
+            paths.append(_checked_path(line[len("+++ b/"):].split("\t")[0]))
     return tuple(paths)
 
 
@@ -212,8 +225,21 @@ def _git(*args: str, stdin: str | None = None) -> str:
     return result.stdout
 
 
+def split_lines(text: str) -> Lines:
+    """Split on LF only, keeping line ends, so numbering matches git and editors.
+
+    str.splitlines() would also split on form feeds, CR and Unicode separators.
+    """
+    lines = [line + "\n" for line in text.split("\n")]
+    lines[-1] = lines[-1][:-1]
+    return lines if lines[-1] else lines[:-1]
+
+
 def _read_lines(path: Path) -> Lines | None:
-    return path.read_text(encoding="utf-8").splitlines(keepends=True) if path.exists() else None
+    if not path.exists():
+        return None
+    with path.open(encoding="utf-8", newline="") as handle:  # keep CRLF bytes as they are
+        return split_lines(handle.read())
 
 
 def _write_lines(path: Path, lines: Lines | None) -> None:
@@ -222,7 +248,8 @@ def _write_lines(path: Path, lines: Lines | None) -> None:
             path.unlink()
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(lines), encoding="utf-8")
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        handle.write("".join(lines))
 
 
 def collect_contents(patch: Path, paths: Sequence[str]) -> dict[str, tuple[Lines | None, Lines]]:
