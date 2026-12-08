@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from desktop_control import compositor_assets as ca
+from desktop_control.package_versions import version_query
 
 Run = Callable[[list[str]], None]
 
@@ -28,7 +29,7 @@ class Context:
 
     manifest: ca.Manifest
     host: ca.Host
-    version_of: ca.VersionOf = ca.dpkg_version
+    version_of: ca.VersionOf
     cache: Callable[[], Path] = ca.cache_dir
     opener: ca.Opener = ca.default_opener
     run: Run = _run
@@ -37,7 +38,8 @@ class Context:
 
 
 def load_context(manifest_path: Path) -> Context:
-    return Context(ca.load_manifest(manifest_path), ca.detect_host())
+    host = ca.detect_host()
+    return Context(ca.load_manifest(manifest_path), host, version_query(host))
 
 
 def list_builds(ctx: Context) -> int:

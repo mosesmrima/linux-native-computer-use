@@ -83,8 +83,13 @@ def compositor_inventory(folder, manifest, tag):
     root = {"type": "application", "name": "native-window-control-compositor", "version": tag,
             "bom-ref": f"pkg:github/{REPOSITORY}@{tag}", "purl": f"pkg:github/{REPOSITORY}@{tag}",
             "licenses": [{"expression": "GPL-2.0-or-later AND GPL-3.0-or-later"}]}
+    builds = [b for b in manifest["builds"] if b["tag"] == tag]
+    served = {}
+    for build in builds:
+        for source in build["sources"]:
+            served.setdefault(source["asset"], []).append(build["id"])
     components, seen = [], set()
-    for build in (b for b in manifest["builds"] if b["tag"] == tag):
+    for build in builds:
         components.append(package_component(folder / build["asset"], build))
         for source in build["sources"]:
             if source["asset"] in seen:
@@ -92,7 +97,7 @@ def compositor_inventory(folder, manifest, tag):
             seen.add(source["asset"])
             item = hashed("file", source.get("file", source["asset"]), tag, folder / source["asset"])
             item["properties"] = [{"name": "native-window-control:corresponding-source-for",
-                                   "value": build["desktop"]}]
+                                   "value": ", ".join(served[source["asset"]])}]
             components.append(item)
     if not components:
         raise SystemExit(f"No builds with tag {tag} in the manifest")

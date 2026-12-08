@@ -30,7 +30,8 @@ jobs:
         run: |
           python3 -m py_compile desktop_control/*.py integrations/codex-window integrations/install-window \
             integrations/sky-window integrations/nested-gnome integrations/npm/bin/linux-native-computer-use \
-            integrations/release/*.py integrations/release/compositor-release
+            integrations/release/*.py integrations/release/compositor-release \
+            integrations/release/check-compositor-assets
 
   unit:
     runs-on: ubuntu-24.04

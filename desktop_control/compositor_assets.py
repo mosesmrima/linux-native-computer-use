@@ -125,7 +125,11 @@ def _asset(data: Any, where: str) -> Asset:
     file = data.get("file", name)
     if not isinstance(file, str):
         raise CompositorAssetError(f"{where}: invalid file name")
-    return Asset(name, sha, _matching(file, FILE_NAME, "file name", where))
+    _matching(file, FILE_NAME, "file name", where)
+    if github_asset_name(file) != name:
+        raise CompositorAssetError(f"{where}: asset {name!r} is not the GitHub asset name of file {file!r} "
+                                   f"(expected {github_asset_name(file)!r})")
+    return Asset(name, sha, file)
 
 
 def _requires(data: Any, where: str) -> tuple[tuple[str, str], ...]:
@@ -221,15 +225,6 @@ def detect_host(os_release: Path = Path("/etc/os-release"),
     raw = machine()
     arch = dpkg_arch() or debian_arch(raw) or raw
     return Host(release.get("ID", ""), release.get("VERSION_ID", ""), arch)
-
-
-def dpkg_version(package: str) -> str | None:
-    try:
-        output = subprocess.check_output(["dpkg-query", "-W", "-f=${db:Status-Status} ${Version}", package],
-                                         text=True, stderr=subprocess.DEVNULL, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return output.split(" ", 1)[1] if output.startswith("installed ") else None
 
 
 # -- selection --------------------------------------------------------------------------------------

@@ -20,7 +20,7 @@ def entry(**overrides):
         "id": "debian-13-gnome-amd64", "desktop": "gnome", "distro": "debian", "release": "13",
         "arch": "amd64", "format": "deb", "tag": "compositor-v1", "asset": "pkg-gnome.deb",
         "sha256": digest(b"gnome"), "requires": {"gnome-shell": "48.7"},
-        "sources": [{"asset": "src.dsc", "sha256": digest(b"dsc"), "file": "src+1.dsc"}],
+        "sources": [{"asset": "src.1.dsc", "sha256": digest(b"dsc"), "file": "src+1.dsc"}],
         "status": "qualified",
     }
     build.update(overrides)
@@ -287,7 +287,7 @@ def test_https_only_redirects():
 
 def test_fetch_build_with_sources(tmp_path):
     build = ca.parse_manifest(document()).builds[0]
-    opener = Opener({"pkg-gnome.deb": b"gnome", "src.dsc": b"dsc"})
+    opener = Opener({"pkg-gnome.deb": b"gnome", "src.1.dsc": b"dsc"})
     fetched = ca.fetch_build(build, "owner/repo", tmp_path, include_sources=True, opener=opener)
     assert fetched.package == tmp_path / "compositor-v1" / "pkg-gnome.deb"
     assert fetched.sources == (tmp_path / "compositor-v1" / "src+1.dsc",)
@@ -335,3 +335,22 @@ def test_download_network_error_is_explained(tmp_path):
     with pytest.raises(ca.CompositorAssetError, match="404.*published"):
         ca.download("https://h/f.deb", tmp_path / "f.deb", digest(b"x"), opener=opener)
     assert list(tmp_path.iterdir()) == []
+
+
+# -- review fixes -----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("asset, file", [
+    ("other.deb", "pkg~1.deb"),
+    ("pkg-1.deb", "pkg~1.deb"),
+])
+def test_manifest_rejects_asset_that_is_not_the_github_name_of_file(asset, file):
+    with pytest.raises(ca.CompositorAssetError, match="GitHub"):
+        ca.parse_manifest(document(entry(asset=asset, file=file)))
+    source = {"asset": asset, "sha256": digest(b"x"), "file": file}
+    with pytest.raises(ca.CompositorAssetError, match="GitHub"):
+        ca.parse_manifest(document(entry(sources=[source])))
+
+
+def test_manifest_accepts_github_name_of_file():
+    build = ca.parse_manifest(document(entry(asset="pkg.1.deb", file="pkg~1.deb"))).builds[0]
+    assert (build.package.name, build.package.file) == ("pkg.1.deb", "pkg~1.deb")

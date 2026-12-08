@@ -4,8 +4,9 @@
 Without options this restores the agent-desktop archive and assembles the npm kit, which no longer
 contains compositor packages. With --compositor it also restores the qualified compositor packages
 (into dist/), their Debian sources and the project's native sources (into build/release-inputs/)
-for integrations/release/compositor-release. That path refuses to pair changed compositor code or
-packaging with the old prebuilt libraries.
+for integrations/release/compositor-release. The project source tarball is written from the baseline
+archive itself, so it always corresponds to the baseline packages, whatever the checkout's native/
+now contains (changed native code needs a new compositor-vN build instead).
 """
 import argparse
 import hashlib
@@ -13,6 +14,7 @@ import io
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 from urllib.request import urlopen
@@ -33,19 +35,30 @@ def native_input(path):
                         "docs/compositor-login.md"))
 
 
-def check_native_inventory(archive):
-    """Return the shipped native input paths after checking they equal the checkout."""
+def checkout_bytes(path):
+    """The checkout's copy of a native input, or None when it no longer exists."""
+    try:
+        return (ROOT / path).read_bytes()
+    except OSError:
+        return None
+
+
+def baseline_native_paths(archive, checkout=checkout_bytes):
+    """The native inputs the qualified packages were built from, read from the baseline archive.
+
+    The compositor-v1 assets pair the baseline packages with these baseline sources (written into the
+    project source tarball), so later native/ changes in the checkout do not break correspondence;
+    they only need a new compositor-vN build.
+    """
     prefix = KIT + "project/"
-    shipped = {m.name[len(prefix):] for m in archive if m.isfile() and m.name.startswith(prefix)
-               and native_input(m.name[len(prefix):])}
-    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
-    current = {path for path in tracked if native_input(path)}
-    if current != shipped:
-        raise SystemExit("Native source inventory changed; rebuild and qualify the native inputs")
-    for path in sorted(shipped):
-        if archive.extractfile(prefix + path).read() != (ROOT / path).read_bytes():
-            raise SystemExit(f"Rebuild and qualify the native inputs before publishing changes to {path}")
-    return sorted(shipped)
+    shipped = sorted(m.name[len(prefix):] for m in archive if m.isfile() and m.name.startswith(prefix)
+                     and native_input(m.name[len(prefix):]))
+    changed = [path for path in shipped if archive.extractfile(prefix + path).read() != checkout(path)]
+    if changed:
+        print(f"Note: {len(changed)} native input(s) in the checkout differ from the compositor-v1 baseline; "
+              "the assets carry the baseline sources. Changed native code needs a new compositor-vN build.",
+              file=sys.stderr)
+    return shipped
 
 
 def write_project_source(archive, paths, destination):
@@ -88,7 +101,7 @@ def main():
         package.seek(0)
         with tarfile.open(fileobj=package, mode="r:gz") as archive:
             if args.compositor:
-                paths = check_native_inventory(archive)
+                paths = baseline_native_paths(archive)
                 copy_pinned(archive, "native-packages.sha256", "packages", ROOT / "dist")
                 copy_pinned(archive, "debian-sources.sha256", "source", target)
                 write_project_source(archive, paths, target / PROJECT_SOURCE)

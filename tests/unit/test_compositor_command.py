@@ -14,7 +14,7 @@ def digest(data):
 
 def build(**overrides):
     entry = {"id": "debian-13-gnome-amd64", "desktop": "gnome", "distro": "debian", "release": "13",
-             "arch": "amd64", "format": "deb", "tag": "compositor-v1", "asset": "gnome.deb",
+             "arch": "amd64", "format": "deb", "tag": "compositor-v1", "asset": "gnome.1.deb",
              "sha256": digest(b"gnome"), "file": "gnome~1.deb", "requires": {"gnome-shell": "48.7"},
              "sources": [{"asset": "m.dsc", "sha256": digest(b"dsc")}], "status": "qualified"}
     entry.update(overrides)
@@ -31,7 +31,7 @@ class Response(io.BytesIO):
 
 
 def context(tmp_path, builds=None, versions=None, euid=1000, host=("debian", "13", "amd64")):
-    files = {"gnome.deb": b"gnome", "m.dsc": b"dsc", "kde.deb": b"kde"}
+    files = {"gnome.1.deb": b"gnome", "m.dsc": b"dsc", "kde.deb": b"kde", "kde.rpm": b"kde"}
     said, ran = [], []
     manifest = ca.parse_manifest({"schema": 1, "repository": "o/r", "builds": builds or [build()]})
     ctx = cc.Context(
@@ -81,7 +81,7 @@ def test_install_refuses_mismatched_compositor_before_download(tmp_path):
 
 def test_install_rpm_uses_dnf_and_warns_experimental(tmp_path):
     rpm = build(id="fedora-42-kde-amd64", desktop="kde", distro="fedora", release="42", format="rpm",
-                asset="kde.deb", sha256=digest(b"kde"), file="kde.rpm", requires={}, status="experimental")
+                asset="kde.rpm", sha256=digest(b"kde"), file="kde.rpm", requires={}, status="experimental")
     ctx, said, ran = context(tmp_path, builds=[rpm], host=("fedora", "42", "amd64"), euid=0)
     cc.main("install", None, tmp_path, ctx=ctx)
     assert ran == [["dnf", "install", str(tmp_path / "compositor-v1/kde.rpm")]]
@@ -100,3 +100,9 @@ def test_gnome_preview_package(tmp_path):
     ctx, _, _ = context(tmp_path, versions={})
     with pytest.raises(ca.CompositorAssetError, match="needs exactly"):
         cc.gnome_preview_package(ctx)
+
+
+def test_load_context_uses_host_package_manager(tmp_path, monkeypatch, root):
+    monkeypatch.setattr(ca, "detect_host", lambda: ca.Host("fedora", "42", "amd64"))
+    ctx = cc.load_context(root / "integrations/release/compositor-manifest.json")
+    assert ctx.host.distro == "fedora" and callable(ctx.version_of)
