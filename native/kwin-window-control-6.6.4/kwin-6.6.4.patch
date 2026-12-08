@@ -304,7 +304,7 @@
 +    auto remember = [this](wl_client *client) {
 +        if (!d->preexistingClients.contains(client)) {
 +            d->preexistingClients.insert(client);
-+            connect(display()->getConnection(client), &ClientConnection::disconnected, this, [this, client] {
++            connect(ClientConnection::get(client), &ClientConnection::aboutToBeDestroyed, this, [this, client] {
 +                d->preexistingClients.remove(client);
 +            });
 +        }
@@ -326,13 +326,13 @@
 +    if (!routeBindings || preexistingClients.contains(client)) {
 +        return q;
 +    }
-+    ClientConnection *connection = display->getConnection(client);
++    ClientConnection *connection = ClientConnection::get(client);
 +    if (auto binding = bindings.value(connection)) {
 +        return binding;
 +    }
 +    auto *binding = new SeatInterface(display, name, q, connection);
 +    bindings.insert(connection, binding);
-+    QObject::connect(connection, &ClientConnection::disconnected, q, [this, connection, binding] {
++    QObject::connect(connection, &ClientConnection::aboutToBeDestroyed, q, [this, connection, binding] {
 +        if (binding->d->windowInputClaimed) {
 +            binding->releaseWindowInput();
 +        }
