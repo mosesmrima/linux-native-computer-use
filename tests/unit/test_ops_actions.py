@@ -47,7 +47,7 @@ class FakeTools:
 
 
 def grant_with(scope):
-    grant = WindowGrant()
+    grant = WindowGrant(verify=False)  # dispatch only; effects.py has its own tests
     grant.description = {"session_id": "a" * 16}
     grant.tools = FakeTools(scope)
     grant.gate = type("Gate", (), {"require_open": lambda self: None})()
