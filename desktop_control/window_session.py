@@ -167,7 +167,7 @@ def check_desktop_reachable(env: dict[str, str] | None = None) -> None:
 
 
 def start(pid: int | None = None, *, accessibility: str = "vercel", idle_minutes: float = DEFAULT_IDLE_MINUTES,
-          timeout: float = 600) -> dict[str, Any]:
+          timeout: float = 600, verify: bool = True) -> dict[str, Any]:
     """Launch a detached session process, wait for the operator's choice and return its description."""
     root = str(Path(__file__).resolve().parents[1])
     bootstrap = ("import sys; sys.path.insert(0, sys.argv[1]); "
@@ -176,6 +176,8 @@ def start(pid: int | None = None, *, accessibility: str = "vercel", idle_minutes
                "--idle-minutes", str(idle_minutes)]
     if pid is not None:
         command += ["--pid", str(pid)]
+    if not verify:
+        command.append("--no-verify")
     check_desktop_reachable()
     # A new session and no inherited stdio: the agent's shell call returns as soon as we do.
     # Startup diagnostics go to an unlinked temporary file the daemon replaces once it is ready.
@@ -223,8 +225,12 @@ def _readline_with_timeout(process: subprocess.Popen, timeout: float) -> str:
 class WindowGrant:
     """One approved window and the scoped accessibility tools for it."""
 
-    def __init__(self, *, accessibility: str = "vercel"):
+    def __init__(self, *, accessibility: str = "vercel", verify: bool = True):
+        from .effects import Verifier
+
         self.accessibility = accessibility
+        self.verify = verify  # check the effect of every mutating operation (select --no-verify turns it off)
+        self.verifier = Verifier()
         self.resources = ExitStack()
         self.gate = None
         self.tools = None
@@ -250,7 +256,7 @@ class WindowGrant:
         self.description = {
             "session_id": self.gate.id, "title": self.gate._live_root().get_name() or "Untitled window",
             "application": app.get_name() or "Application", "pid": owner,
-            "adapter": "vercel" if use_vercel else "atspi",
+            "adapter": "vercel" if use_vercel else "atspi", "verify": self.verify,
         }
         return self.description
 
@@ -268,7 +274,15 @@ class WindowGrant:
         except OperationError as error:
             raise SessionError(str(error)) from error
         self.require_open()
+        if not (spec.mutating and self.verify):
+            result = spec.run(self, values)
+            self.require_open()
+            return result
+        # Witness the window before and after, so the agent learns whether the action took effect.
+        probe = self.verifier.before(self.tools.scope, spec.name, values)
         result = spec.run(self, values)
+        self.require_open()
+        result = self.verifier.attach(probe, result)
         self.require_open()
         return result
 
@@ -380,8 +394,9 @@ def daemon_main(argv: list[str] | None = None) -> None:
     parser.add_argument("--pid", type=int)
     parser.add_argument("--accessibility", choices=("auto", "vercel", "atspi"), default="vercel")
     parser.add_argument("--idle-minutes", type=float, default=DEFAULT_IDLE_MINUTES)
+    parser.add_argument("--no-verify", dest="verify", action="store_false")
     args = parser.parse_args(argv)
-    grant = WindowGrant(accessibility=args.accessibility)
+    grant = WindowGrant(accessibility=args.accessibility, verify=args.verify)
     path = None
     try:
         try:

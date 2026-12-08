@@ -128,7 +128,7 @@ def complete_field_text(node):
 
 def new_handle():
     # A handle never starts with "-", so shells and argument parsers cannot read it as an option.
-    return "h" + secrets.token_urlsafe(16)
+    return "h" + secrets.token_hex(16)
 
 
 class SemanticWindow:

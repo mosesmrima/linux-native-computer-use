@@ -55,3 +55,12 @@ def test_main_prints_json(monkeypatch, capsys):
     monkeypatch.setattr(window_cli, "active_sessions", lambda: ["c" * 16])
     assert window_cli.main(["sessions"]) == 0
     assert json.loads(capsys.readouterr().out) == {"sessions": ["c" * 16]}
+
+
+def test_select_no_verify_is_passed_to_the_session(monkeypatch):
+    calls = []
+    monkeypatch.setattr(window_cli, "start", lambda pid, **kwargs: calls.append((pid, kwargs)) or {})
+    window_cli.execute(parse("select", "--pid", "7", "--no-verify"))
+    window_cli.execute(parse("select"))
+    assert calls[0][1]["verify"] is False
+    assert calls[1][1]["verify"] is True

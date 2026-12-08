@@ -200,3 +200,73 @@ def test_empty_connections_do_not_keep_a_session_alive(env):
     thread.join(3)
     listener.close()
     assert result.get("reason") == "idle"
+
+
+class RecordingVerifier:
+    def __init__(self):
+        self.calls = []
+
+    def before(self, scope, operation, args):
+        self.calls.append(("before", operation))
+        return "probe"
+
+    def attach(self, probe, result):
+        self.calls.append(("attach", probe))
+        return {**result, "effect": {"verified": True}}
+
+
+class ScriptedTools:
+    scope = "scope"
+
+    def dispatch(self, name, args):
+        import json
+        value = [] if name == "window_observe" else {"accepted": True}
+        return [{"type": "inputText", "text": json.dumps(value)}]
+
+
+def scripted_grant(verify=True):
+    grant = ws.WindowGrant(verify=verify)
+    grant.description = {"session_id": "a" * 16, "verify": verify}
+    grant.tools = ScriptedTools()
+    grant.require_open = lambda: None
+    grant.verifier = RecordingVerifier()
+    return grant
+
+
+def test_mutating_operations_report_their_effect():
+    grant = scripted_grant()
+    assert grant.handle("press", {"button": "h"}) == {"accepted": True, "effect": {"verified": True}}
+    assert grant.verifier.calls == [("before", "press"), ("attach", "probe")]
+
+
+def test_read_only_operations_are_not_verified():
+    grant = scripted_grant()
+    assert grant.handle("observe", {}) == []
+    assert grant.verifier.calls == []
+
+
+def test_no_verify_session_skips_effect_checks():
+    grant = scripted_grant(verify=False)
+    assert grant.handle("set_text", {"editable": "e", "text": "x"}) == {"accepted": True}
+    assert grant.verifier.calls == []
+    assert grant.handle("status", {})["verify"] is False
+
+
+def test_start_passes_no_verify_to_the_daemon(monkeypatch):
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    def popen(command, **_kwargs):
+        seen["command"] = command
+        raise Stop
+
+    monkeypatch.setattr(ws, "check_desktop_reachable", lambda: None)
+    monkeypatch.setattr(ws.subprocess, "Popen", popen)
+    with pytest.raises(Stop):
+        ws.start(verify=False)
+    assert "--no-verify" in seen["command"]
+    with pytest.raises(Stop):
+        ws.start()
+    assert "--no-verify" not in seen["command"]
