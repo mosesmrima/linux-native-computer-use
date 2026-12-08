@@ -47,6 +47,8 @@ Stop access any time with `linux-window release`, `codex-window stop`, the notif
 | Visual (Qt) | `codex-window --visual --prompt …` | Qt 6 Widgets app started with `codex-window launch` | Window image, clicks and text |
 | Monitor | `python3 -m desktop_control codex-window --monitor ask …` | XDG portal consent | See a whole monitor and send input to it |
 
+On GNOME Wayland every agent command works, with two kinds of exception. `key` reaches only the focused window (and needs the default agent-desktop adapter). Popup openers that would need the pointer are refused with a reason. See [linux-window on Wayland](docs/wayland.md) for the full matrix.
+
 ## Requirements
 
 - Linux x86-64 or arm64 (aarch64) for agent commands and accessibility turns, on GNOME/KDE desktops with system Python 3.11+, PyGObject, GTK 4 and AT-SPI. On arm64, `setup` downloads the upstream agent-desktop 1.4.0 aarch64 archive and verifies its pinned SHA-256.

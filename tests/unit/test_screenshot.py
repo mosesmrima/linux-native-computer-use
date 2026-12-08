@@ -137,12 +137,15 @@ def test_portal_capture_falls_back_without_the_native_crop_helper():
 
     def capture(session, stream):
         seen.append(stream[1])
-        if stream[1].get("source_type") == 2:
-            raise RuntimeError("Build the window capture helper with make window-capture")
-        return b"png", (1, 1)
+        raise RuntimeError("Build the window capture helper with make window-capture")
+
+    def capture_raw(session, stream):
+        seen.append(stream[1])
+        return b"\1\2\3\xff", (1, 1)
 
     factory = lambda: SimpleNamespace(start_capture=lambda **kw: FakeSession({"source_type": 2, "size": (1, 1)}))  # noqa: E731
-    assert PortalCapture(factory, capture=capture).frame() == (b"png", (1, 1))
+    png, size = PortalCapture(factory, capture=capture, capture_raw=capture_raw).frame()
+    assert png.startswith(b"\x89PNG") and size == (1, 1)
     assert seen == [{"source_type": 2, "size": (1, 1)}, {"size": (1, 1)}]
 
 

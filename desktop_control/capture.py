@@ -11,7 +11,8 @@ from gi.repository import Gst
 
 from .portal import WINDOW
 
-ENCODERS = {"png": "video/x-raw,format=RGBA ! pngenc", "jpeg": "jpegenc quality=92"}
+ENCODERS = {"png": "video/x-raw,format=RGBA ! pngenc", "jpeg": "jpegenc quality=92",
+            "rgba": "video/x-raw,format=RGBA"}  # rgba: raw pixels, width * 4 bytes per row
 
 
 class CaptureStream:
