@@ -120,3 +120,62 @@ jobs:
         env:
           ACCESSIBILITY: ${{ matrix.accessibility }}
         run: tests/e2e_linux_window.sh --headless --accessibility "$ACCESSIBILITY"
+
+  e2e-wayland:
+    # The same agent flow on GNOME Wayland (the main target): a private headless gnome-shell with its
+    # own D-Bus, AT-SPI, PipeWire and xdg-desktop-portal(-gnome); the test acts as the human in the
+    # chooser, the open confirmation and the portal's Share Screen dialog (tests/e2e_wayland.sh).
+    # Qualified locally on Debian 13 / GNOME 48; ubuntu-24.04 ships GNOME 46, where this job has not
+    # yet been proven, so it does not block until it has run green there.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        accessibility: [vercel, atspi]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install a headless GNOME Wayland desktop
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends gnome-shell mutter pipewire wireplumber \
+            xdg-desktop-portal xdg-desktop-portal-gnome gnome-calculator at-spi2-core dbus-daemon dbus-user-session \
+            libglib2.0-bin fuse3 python3-gi gir1.2-atspi-2.0 gir1.2-gtk-4.0 gir1.2-gdkpixbuf-2.0 \
+            gir1.2-gstreamer-1.0 gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.accessibility == 'vercel'
+        with:
+          node-version: 24.13.1
+          package-manager-cache: false
+      - name: Install linux-window and agent-desktop from the npm package
+        if: matrix.accessibility == 'vercel'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 integrations/release/prepare-inputs.py
+          integrations/package-npm
+          version=$(node -p "require('./integrations/npm/package.json').version")
+          npm install --global --offline --ignore-scripts --no-audit --no-fund \
+            --prefix "$RUNNER_TEMP/npm-test" --cache "$RUNNER_TEMP/empty-cache" \
+            "$PWD/dist/linux-native-computer-use-$version.tgz"
+          "$RUNNER_TEMP/npm-test/bin/linux-native-computer-use" setup --prefix "$RUNNER_TEMP/prefix"
+          binary=$(echo "$RUNNER_TEMP"/prefix/share/native-linux-computer-use/window-*/agent-desktop)
+          test -x "$binary"
+          echo "DESKTOP_CONTROL_AGENT_DESKTOP=$binary" >> "$GITHUB_ENV"
+      - name: linux-window end to end on Wayland
+        env:
+          ACCESSIBILITY: ${{ matrix.accessibility }}
+          LW_WAYLAND_KEEP_LOGS: ${{ runner.temp }}/wayland-logs
+        run: tests/e2e_wayland.sh --accessibility "$ACCESSIBILITY"
+      - name: Keep the desktop logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-wayland-${{ matrix.accessibility }}
+          path: ${{ runner.temp }}/wayland-logs
+          if-no-files-found: ignore
+          retention-days: 7
