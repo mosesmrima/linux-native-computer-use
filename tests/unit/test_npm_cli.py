@@ -249,3 +249,15 @@ def test_claude_permission_reports_unreadable_settings(cli, claude_home):
     (claude_home / "settings.json").mkdir(parents=True)
     with pytest.raises(SystemExit, match="cannot read"):
         cli.claude_permission("install")
+
+
+def test_compositor_command_parses_and_uses_shipped_manifest(cli):
+    args = cli.build_parser().parse_args(["compositor", "install", "--desktop", "kde"])
+    assert (args.action, args.desktop, args.sources) == ("install", "kde", False)
+    assert cli.MANIFEST == cli.KIT / "compositor-manifest.json"
+    assert "compositor" in cli.build_parser().format_help()
+
+
+def test_cli_no_longer_reads_debs_from_the_kit(root):
+    text = (root / "integrations/npm/bin/linux-native-computer-use").read_text()
+    assert "packages/" not in text and ".deb\"" not in text

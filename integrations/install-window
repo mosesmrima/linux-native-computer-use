@@ -17,15 +17,38 @@ CHECKSUM = {
     "x86_64": "f602cc8c33374a99bdb03d9af3ebe1abc36b0216d18c6914cb780960139cf6f3",
     "aarch64": "40132c7eb6d9e4393137ba6a6700848c3114966cd75fea45618bbd72e0be898d",
 }
+MACHINE = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}
 
 
-def install(prefix, archive, bundle=None, qt_plugin=None):
+def machine_arch(machine=platform.machine):
+    """Upstream target name for this CPU; agent commands support x86_64 and aarch64."""
+    raw = machine()
+    if raw not in MACHINE:
+        raise RuntimeError(f"No pinned agent-desktop build for {raw}")
+    return MACHINE[raw]
+
+
+def archive_name(arch):
+    return f"agent-desktop-v{VERSION}-{arch}-unknown-linux-gnu.tar.gz"
+
+
+def release_url(arch):
+    return f"{RELEASE}/v{VERSION}/{archive_name(arch)}"
+
+
+def local_archive(directory, arch):
+    """The bundled archive for this CPU, or None when it must be downloaded (pinned by SHA-256)."""
+    if directory is None:
+        return None
+    candidate = Path(directory) / archive_name(arch)
+    return candidate if candidate.is_file() else None
+
+
+def install(prefix, archive, bundle=None, qt_plugin=None, archive_dir=None):
     import gi
     for module, version in [("Gtk", "4.0"), ("Atspi", "2.0")]:
         gi.require_version(module, version)
-    arch = platform.machine()
-    if arch not in CHECKSUM:
-        raise RuntimeError(f"No pinned Linux build for {arch}")
+    arch = machine_arch()
     root = prefix / "share" / "native-linux-computer-use"
     dest = prefix / "bin" / "codex-window"
     # Harness-neutral name for the same command (select/observe/press/... from any agent's shell).
@@ -41,12 +64,13 @@ def install(prefix, archive, bundle=None, qt_plugin=None):
         ):
             raise RuntimeError(f"Another program already occupies {entry}")
     src = Path(__file__).resolve().parent
+    archive = archive or local_archive(archive_dir, arch)
     with tempfile.TemporaryDirectory(dir=root) as staging:
         stage = Path(staging)
         if archive is None:
-            name = f"agent-desktop-v{VERSION}-{arch}-unknown-linux-gnu.tar.gz"
-            archive = stage / name
-            with urllib.request.urlopen(f"{RELEASE}/v{VERSION}/{name}", timeout=45) as response:
+            archive = stage / archive_name(arch)
+            print(f"Downloading {release_url(arch)}")
+            with urllib.request.urlopen(release_url(arch), timeout=45) as response:
                 with archive.open("xb") as output:
                     shutil.copyfileobj(response, output)
         with archive.open("rb") as data:
@@ -113,7 +137,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prefix", type=Path, default=Path.home() / ".local")
     parser.add_argument("--archive", type=Path, help="Use a local copy of the pinned Vercel release archive")
+    parser.add_argument("--archive-dir", type=Path,
+                        help="Use the pinned archive for this CPU from this directory if present, else download it")
     parser.add_argument("--bundle", type=Path, help="Also write a new portable tar.gz of the installed command")
     parser.add_argument("--qt-plugin", type=Path, help="Also install the compiled Qt 6 Widgets window bridge")
     args = parser.parse_args()
-    install(args.prefix.resolve(), args.archive, args.bundle, args.qt_plugin)
+    install(args.prefix.resolve(), args.archive, args.bundle, args.qt_plugin, args.archive_dir)

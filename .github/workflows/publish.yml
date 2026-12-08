@@ -45,6 +45,10 @@ jobs:
           "$cli" verify
           cmp bom.cdx.json "$("$cli" kit-path)/bom.cdx.json"
           state=$(python3 integrations/release/registry-state.py)
+          if [[ "$state" == new ]]; then
+            # Never publish a package whose compositor manifest points at missing or wrong assets.
+            integrations/release/check-compositor-assets
+          fi
           if [[ "$state" == unreleased ]]; then
             echo "::warning title=Unreleased changes::Shipped files changed without a version bump. Nothing was published; bump integrations/npm/package.json and regenerate bom.cdx.json to release."
           fi

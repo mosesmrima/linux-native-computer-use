@@ -1,0 +1,51 @@
+#!/usr/bin/python3 -I
+"""Refuse to publish an npm package whose compositor manifest points at missing or wrong assets.
+
+Downloads every package and corresponding source named in compositor-manifest.json from the
+project's GitHub Releases over HTTPS, exactly as `linux-native-computer-use compositor` would, and
+verifies each against its pinned SHA-256. Unpublished (compositor-vPENDING) builds and builds
+without corresponding sources are refused. Run it before `npm publish`.
+"""
+import argparse
+from pathlib import Path
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from desktop_control import compositor_assets as ca  # noqa: E402
+
+MANIFEST = ROOT / "integrations/release/compositor-manifest.json"
+
+
+def check(manifest_path, cache, opener=ca.default_opener):
+    """Return the verified local files; raise CompositorAssetError on the first problem."""
+    manifest = ca.load_manifest(manifest_path)
+    for build in manifest.builds:
+        if build.tag.endswith("PENDING"):
+            raise ca.CompositorAssetError(f"{build.id} still has tag {build.tag}; publish its assets "
+                                          "and set the real compositor-vN tag first")
+        if not build.sources:
+            raise ca.CompositorAssetError(f"{build.id} lists no corresponding sources")
+    cache = ca.private_dir(Path(cache))
+    verified = []
+    for build in manifest.builds:
+        fetched = ca.fetch_build(build, manifest.repository, cache, include_sources=True, opener=opener)
+        verified.extend((fetched.package, *fetched.sources))
+    return verified
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--manifest", type=Path, default=MANIFEST)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="compositor-assets-") as directory:
+        try:
+            files = check(args.manifest, Path(directory) / "cache")
+        except ca.CompositorAssetError as error:
+            sys.exit(f"Compositor assets are not publishable: {error}")
+        print(f"Verified {len(set(files))} compositor release asset(s) against {args.manifest.name}.")
+
+
+if __name__ == "__main__":
+    main()

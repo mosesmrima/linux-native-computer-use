@@ -1,6 +1,6 @@
-# Native Wayland window control, Debian 13 amd64 experimental2
+# Linux Native Computer Use kit
 
-This archive installs a window-scoped Codex host, a local Codex plugin, and your choice of version-matched GNOME or KDE compositor packages. It uses a separately installed Codex desktop application. The separate preview profile can require its own sign-in. The plugin starts a dedicated Codex turn for the window you select. The stock Linux Computer Use provider is still a separate integration.
+This kit installs a window-scoped Codex host and a local Codex plugin. The optional version-matched GNOME or KDE compositor packages (Debian 13 amd64, experimental2) are assets of the project's `compositor-vN` GitHub Releases; `linux-native-computer-use compositor` downloads them and verifies them against `compositor-manifest.json` in this kit. It uses a separately installed Codex desktop application. The separate preview profile can require its own sign-in. The plugin starts a dedicated Codex turn for the window you select. The stock Linux Computer Use provider is still a separate integration.
 
 ## Install the host
 
@@ -12,14 +12,15 @@ sha256sum --check --quiet SHA256SUMS
 ~/.local/bin/codex-window --help
 ```
 
-The installer takes an optional absolute user prefix. It installs the Python host, the per-window Sky adapter, and the pinned Vercel accessibility executable locally. Make the prefix's bin directory available on PATH in the Codex process. The user-space installation reads only the kit and installed system dependencies. Each signed-in model turn needs its usual API connection. The host expects Debian's Python 3 with PyGObject, GTK 4, AT-SPI and GdkPixbuf introspection. See the Debian package metadata for the exact compositor dependencies.
+The installer takes an optional absolute user prefix. It installs the Python host, the per-window Sky adapter, and the pinned Vercel accessibility executable locally. On x86_64 it uses the archive in `vendor/`; on aarch64 it downloads the upstream agent-desktop 1.4.0 aarch64 archive and verifies its pinned SHA-256. Make the prefix's bin directory available on PATH in the Codex process. On x86_64 the user-space installation reads only the kit and installed system dependencies. Each signed-in model turn needs its usual API connection. The host expects Debian's Python 3 with PyGObject, GTK 4, AT-SPI and GdkPixbuf introspection. See the Debian package metadata for the exact compositor dependencies.
 
 ## Try the second GNOME desktop without logging out
 
-The nested launcher opens a window on your current desktop. It requires the matching GNOME Shell and Mutter packages, a working X11 or XWayland DISPLAY, Xephyr (Debian package `xserver-xephyr`), xauth, bubblewrap with working user namespaces, dbus-daemon, libglib2.0-bin, PipeWire, WirePlumber and FFmpeg with libx264. This path extracts the experimental Debian package as your normal user.
+The nested launcher opens a window on your current desktop. It requires the matching GNOME Shell and Mutter packages, a working X11 or XWayland DISPLAY, Xephyr (Debian package `xserver-xephyr`), xauth, bubblewrap with working user namespaces, dbus-daemon, libglib2.0-bin, PipeWire, WirePlumber and FFmpeg with libx264. This path extracts the experimental Debian package as your normal user. `linux-native-computer-use preview` does all of this; by hand:
 
 ```sh
-dpkg-deb -x ./packages/native-window-control-gnome_0.1~experimental2_amd64.deb ./gnome-package
+linux-native-computer-use compositor download --desktop gnome   # prints the verified path
+dpkg-deb -x ~/.cache/native-linux-computer-use/compositor/compositor-v1/native-window-control-gnome_0.1~experimental2_amd64.deb ./gnome-package
 project/integrations/nested-gnome start --package-root "$PWD/gnome-package"
 ```
 
@@ -45,16 +46,16 @@ The recorder captures only the nested desktop at 15 frames per second with no au
 
 ## Enable a compositor in a regular login
 
-In a matching Debian 13 installation, choose **one** desktop package. To install offline, the package dependencies must already be installed or present in the APT cache.
+In a matching Debian 13 installation, choose **one** desktop package. `compositor install` downloads and verifies it, refuses when the installed compositor revision differs from the one the package pins, and prints the `sudo apt-get install` command instead of escalating itself.
 
 ```sh
 # GNOME Shell 48.7 and Debian Mutter 48.7
-sudo apt-get --no-download install ./packages/native-window-control-gnome_0.1~experimental2_amd64.deb
+linux-native-computer-use compositor install --desktop gnome
 codex-window-session-gnome enable
 codex-window-session-gnome status
 
 # KDE KWin 6.3.6
-sudo apt-get --no-download install ./packages/native-window-control-kde_0.1~experimental2_amd64.deb
+linux-native-computer-use compositor install --desktop kde
 codex-window-session-kde enable
 codex-window-session-kde status
 ```
@@ -74,12 +75,15 @@ Open a new chat in the opted-in desktop session and select the local **Computer 
 
 ## Contents and sources
 
-`packages/` holds the two Debian packages. `source/` holds the Debian source descriptors, upstream archives and Debian patch archives matching the compositor versions. `project/native/` holds this project's changes, desktop picker, GTK identity patch and KWin plugin sources. `project/integrations/` holds the host installer, local plugin and Debian packager. `vendor/` holds the pinned Vercel 1.4.0 Linux release, and its license is in `project/integrations/licenses/`. To reconstruct the compositor sources offline:
+`compositor-manifest.json` pins each compositor package and its corresponding sources by SHA-256. They are published together in the same `compositor-vN` GitHub Release: the Debian packages, the Debian source descriptors, upstream archives and Debian patch archives matching the compositor versions, and `native-window-control-project-source_*.tar` with the project sources the packages were built from. `linux-native-computer-use compositor download --sources` saves them under their Debian names in `~/.cache/native-linux-computer-use/compositor/compositor-v1/`. `project/native/` holds this project's changes, desktop picker, GTK identity patch and KWin plugin sources. `project/integrations/` holds the host installer, local plugin and Debian packager. `vendor/` holds the pinned Vercel 1.4.0 Linux release, and its license is in `project/integrations/licenses/`. To reconstruct the compositor sources:
 
 ```sh
-dpkg-source -x source/mutter_48.7-0+deb13u1.dsc mutter-source
+linux-native-computer-use compositor download --desktop gnome --sources
+linux-native-computer-use compositor download --desktop kde --sources
+source=~/.cache/native-linux-computer-use/compositor/compositor-v1
+dpkg-source -x "$source/mutter_48.7-0+deb13u1.dsc" mutter-source
 patch -d mutter-source -p1 < project/native/mutter-window-control/mutter-48.7.patch
-dpkg-source -x source/kwin_6.3.6-1+deb13u1.dsc kwin-source
+dpkg-source -x "$source/kwin_6.3.6-1+deb13u1.dsc" kwin-source
 patch -d kwin-source -p1 < project/native/kwin-window-control/kwin-6.3.6.patch
 ```
 
@@ -87,4 +91,4 @@ Build dependencies and the Codex desktop binary are supplied separately. See pro
 
 ## License and inventory
 
-Original project code is GPL-3.0-or-later. Read `project/LICENSE` and `project/THIRD_PARTY.md` for license scope and upstream notices. The CycloneDX inventory in `bom.cdx.json` records hashes for the binaries and source archives in this kit.
+Original project code is GPL-3.0-or-later. Read `project/LICENSE` and `project/THIRD_PARTY.md` for license scope and upstream notices. The CycloneDX inventory in `bom.cdx.json` records hashes for the archives in this kit. Each compositor release has its own `bom.cdx.json` and `SHA256SUMS`.
