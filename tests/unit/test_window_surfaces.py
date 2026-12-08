@@ -12,6 +12,8 @@ def test_surface_kinds():
     menu = Node(R.WINDOW, states=SHOWN, children=[Node(R.MENU)])
     assert wsurf.surface_kind(menu) == "menu"
     assert wsurf.surface_kind(Node(R.WINDOW, states=SHOWN, children=[Node(R.LIST)])) == "popover"
+    completion = Node(R.WINDOW, states=SHOWN, children=[Node(R.SCROLL_PANE)])
+    assert wsurf.surface_kind(completion) == "popover"
 
 
 def test_out_of_scope_top_levels():
@@ -20,6 +22,11 @@ def test_out_of_scope_top_levels():
     assert wsurf.surface_kind(Node(R.DIALOG, "Hidden", states=(S.SENSITIVE,))) is None
     assert wsurf.surface_kind(Node(R.DIALOG, "Gone", states=(*SHOWN, S.DEFUNCT))) is None
     assert wsurf.surface_kind(Node(R.WINDOW, states=SHOWN, children=[Node(R.TOOL_TIP)])) is None
+    # A bare top-level WINDOW is only a popup when it holds menu or list content; an ordinary
+    # secondary window (a tool window, a palette) of the same application stays out of scope.
+    other = Node(R.WINDOW, "Palette", states=SHOWN, children=[Node(R.PANEL, children=[Node(R.PUSH_BUTTON)])])
+    assert wsurf.surface_kind(other) is None
+    assert wsurf.surface_kind(Node(R.WINDOW, states=SHOWN)) is None
 
 
 def test_app_surfaces_excludes_granted_window_and_caps_count():

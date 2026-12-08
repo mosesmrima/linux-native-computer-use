@@ -2,7 +2,7 @@
 
 A surface is in scope only when the same accessibility provider (the same application connection as
 the approved window) shows it, and it is transient: a dialog, alert, file chooser or menu role, a
-popup window, or a frame the toolkit marks modal (GTK 4 dialogs). Other ordinary main windows of the
+popup window holding a menu or list, or a frame the toolkit marks modal (GTK 4 dialogs). Other ordinary main windows of the
 same application are never included. GTK 4 popovers live inside the window tree and are found there.
 """
 
@@ -25,6 +25,10 @@ _KIND_BY_ROLE = {
     _role.MENU: "menu", _role.POPUP_MENU: "menu",
 }
 _MENU_ROLES = frozenset({_role.MENU, _role.POPUP_MENU})
+# Content of a GTK 3 combo list or entry-completion popup. A bare WINDOW holding anything else (a
+# palette, a tool window) is an ordinary window of the application and stays out of scope.
+_POPUP_CONTENT_ROLES = frozenset({_role.LIST, _role.LIST_BOX, _role.TABLE, _role.TREE_TABLE, _role.TREE,
+                                  _role.SCROLL_PANE})
 
 
 @dataclass(frozen=True)
@@ -55,9 +59,9 @@ def surface_kind(node: Any) -> str | None:
         return _KIND_BY_ROLE[role]
     if role == _role.WINDOW:  # GTK 3 popup menus and combo lists are bare windows
         child = _first_child_role(node)
-        if child == _role.TOOL_TIP:
-            return None
-        return "menu" if child in _MENU_ROLES else "popover"
+        if child in _MENU_ROLES:
+            return "menu"
+        return "popover" if child in _POPUP_CONTENT_ROLES else None
     if role == _role.FRAME and states.contains(Atspi.StateType.MODAL):
         return "dialog"
     return None

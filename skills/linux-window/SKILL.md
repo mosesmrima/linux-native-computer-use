@@ -57,7 +57,7 @@ linux-window wait --text 'Saved' --timeout 10     # add --gone to wait for it to
 ```
 
 - `observe` also lists the app's own open dialogs, alerts and menus for this window (rows with `surface`), so you can finish flows such as a Save dialog. Other windows of the app are not included.
-- `key` works only while the selected window (or its dialog) is the active window; otherwise it is refused, because keys cannot reach a background window. Prefer element actions.
+- `key` works only while the selected window (or its dialog) is the active window; otherwise it is refused, because keys cannot reach a background window. Prefer element actions. Desktop shortcuts (ctrl+alt+..., alt+tab, alt+f2, and any key bound in the desktop settings) are always refused.
 - An action that would take focus, raise a window or need the real pointer (some popovers, GTK 4 drop-downs) is refused with `POLICY_DENIED`. Tell the user which step they need to do; do not retry it.
 - `wait` returns `{"matched": false}` on timeout (at most 30 seconds). Observe again afterwards.
 

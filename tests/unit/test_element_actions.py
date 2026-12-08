@@ -27,6 +27,9 @@ def test_detects_actions_by_role_state_and_interface():
     assert ea.native_actions(Node(R.SLIDER, "Volume", value=ValueIface(0, 100, 0))) == {"set_value"}
     bar = Node(R.SCROLL_BAR, states=(*BASE, S.VERTICAL), value=ValueIface(0, 100, 0))
     assert ea.native_actions(Node(R.SCROLL_PANE, children=[bar])) == {"scroll"}
+    # No handle for a scroll that can never work: a pane without scroll bars, a bar without a value.
+    assert ea.native_actions(Node(R.SCROLL_PANE)) == frozenset()
+    assert ea.native_actions(Node(R.SCROLL_BAR, states=(*BASE, S.VERTICAL))) == frozenset()
     # A checkbox without any AT-SPI action (GTK 4 CheckButton) cannot be toggled semantically.
     assert ea.native_actions(Node(R.CHECK_BOX, "Feature", states=(*BASE, S.CHECKABLE))) == frozenset()
 

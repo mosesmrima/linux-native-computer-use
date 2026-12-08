@@ -52,7 +52,7 @@ def _has(node: Any, state: Any) -> bool:
 
 def _scroll_bars(node: Any) -> list[Any]:
     if node.get_role() == _role.SCROLL_BAR:
-        return [node]
+        return [node] if node.get_value_iface() is not None else []
     bars = []
     for index in range(min(node.get_child_count(), 16)):
         child = node.get_child_at_index(index)
@@ -84,7 +84,7 @@ def native_actions(node: Any) -> frozenset[str]:
         found.add("select_option")
     if role in VALUE_ROLES and node.get_value_iface() is not None and role != _role.SCROLL_BAR:
         found.add("set_value")
-    if role == _role.SCROLL_PANE or _scroll_bars(node):
+    if _scroll_bars(node):
         found.add("scroll")
     return frozenset(found)
 
@@ -156,13 +156,19 @@ def select_option(node: Any, value: str | None, check: Callable[[], None]) -> di
     return {"accepted": True}
 
 
-def set_value(node: Any, value: float, check: Callable[[], None]) -> dict:
+def check_value_range(node: Any, value: float) -> Any:
+    """The element's Value interface, once ``value`` is a finite number within its range."""
     iface = node.get_value_iface()
     if iface is None:
         raise LookupError("The element has no settable value")
     low, high = iface.get_minimum_value(), iface.get_maximum_value()
-    if not low <= value <= high:
+    if not low <= value <= high:  # also refuses NaN
         raise ValueError(f"Value must be between {low:g} and {high:g}")
+    return iface
+
+
+def set_value(node: Any, value: float, check: Callable[[], None]) -> dict:
+    iface = check_value_range(node, value)
     check()
     if not iface.set_current_value(value):
         raise RuntimeError("The application rejected the value")

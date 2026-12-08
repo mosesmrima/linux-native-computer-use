@@ -11,7 +11,8 @@ from pathlib import Path
 
 from gi.repository import Atspi
 
-from .element_actions import VALUE_ROLES, native_actions, perform_native
+from . import key_policy
+from .element_actions import VALUE_ROLES, check_value_range, native_actions, perform_native
 from .semantics import (
     AccessibleRef, MAX_FIELD_CHARACTERS, SemanticWindow, activate_button_element,
     complete_field_text, editable_field, enabled_button,
@@ -45,6 +46,8 @@ def _delivery(data):
 
 class VercelWindow(SemanticWindow):
     """Present host-owned handles for Vercel refs proven to belong to the selected root."""
+
+    shortcut_loader = staticmethod(key_policy.gio_loader)
 
     def __init__(self, app, window, *, binary=None, check_authority=None):
         self.binary = binary or agent_desktop_binary()
@@ -221,6 +224,8 @@ class VercelWindow(SemanticWindow):
         node, _ = self._consume(handle, action)
         if action == "clear" and not editable_field(node):
             raise LookupError("The observed control is no longer an editable text field")
+        if action == "set_value":
+            check_value_range(node, float(params["value"]))
         native = ref is None or action == "scroll" or (action == "select_option" and params.get("value") is None)
         if native:
             return perform_native(node, action, params, self._check_open)
@@ -246,6 +251,7 @@ class VercelWindow(SemanticWindow):
 
     def send_key(self, combo):
         combo = check_combo(combo)
+        key_policy.check_not_desktop_shortcut(combo, key_policy.desktop_shortcuts(self.shortcut_loader))
         target = self._active_target()
         data = self._call("press", combo, "--window-id", window_id_for(target))
         return {**_delivery(data), "key": combo}

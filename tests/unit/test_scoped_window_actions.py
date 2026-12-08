@@ -102,6 +102,8 @@ def test_contains_text_and_atspi_key_refusal(monkeypatch):
 class FakeVercel(va.VercelWindow):
     """VercelWindow without the binary: _call is recorded and snapshot refs are injected."""
 
+    shortcut_loader = staticmethod(lambda schema, path=None: None)  # no real GNOME settings in unit tests
+
     def __init__(self, app, proven, *, fail=None, unaddressable=()):
         self.binary, self.refs, self.proven, self.native_roots = "agent-desktop", {}, {}, set()
         self._scoped_root, self.state, self.calls = None, None, []
@@ -149,6 +151,16 @@ def test_vercel_perform_routes_to_agent_desktop(monkeypatch):
     assert window.calls[1] == (("set-value", "@s1:/a/volume", "--stdin"), "40")
 
 
+@pytest.mark.parametrize("value", [150.0, -1.0, float("nan"), float("inf")])
+def test_vercel_set_value_checks_the_range_before_agent_desktop(monkeypatch, value):
+    install_text(monkeypatch)
+    window = FakeVercel(build_app(), PROVEN)
+    rows = rows_by_name(window.observe())
+    with pytest.raises(ValueError, match="between"):
+        window.perform(rows["Volume"]["handle"], "set_value", value=value)
+    assert window.calls == []
+
+
 def test_vercel_select_falls_back_only_when_unmappable(monkeypatch):
     install_text(monkeypatch)
     tabs = Node(R.PAGE_TAB_LIST, selection=True, path="/a/tabs",
@@ -187,6 +199,23 @@ def test_vercel_key_requires_the_approved_window_to_be_active(monkeypatch):
         window.send_key("escape")
     with pytest.raises(ValueError):
         window.send_key("super+l")
+    assert len(window.calls) == 1
+
+
+def test_vercel_key_refuses_desktop_shortcuts(monkeypatch):
+    from test_key_policy import FakeSettings
+
+    install_text(monkeypatch)
+    window = FakeVercel(build_app(), PROVEN)
+    media = FakeSettings({"custom-keybindings": ["/c/0/"]})
+    custom = FakeSettings({"binding": "F9"})
+    window.shortcut_loader = lambda schema, path=None: custom if path else (
+        media if schema.endswith("media-keys") else None)
+    for combo in ("ctrl+alt+t", "alt+tab", "alt+f2", "f9"):
+        with pytest.raises(ValueError, match="desktop shortcut"):
+            window.send_key(combo)
+    assert window.calls == []
+    window.send_key("f2")
     assert len(window.calls) == 1
 
 
