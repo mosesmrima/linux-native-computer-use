@@ -289,7 +289,7 @@ class WindowGrant:
             self.require_open()
             return result
         # Witness the window before and after, so the agent learns whether the action took effect.
-        probe = self.verifier.before(self.tools.scope, spec.name, values)
+        probe = self.verifier.before(getattr(self.tools, "scope", None), spec.name, values)
         result = spec.run(self, values)
         self.require_open()
         result = self.verifier.attach(probe, result)
