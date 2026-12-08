@@ -1,0 +1,206 @@
+From 04ab690892f727812eef5b93199b0bf2d06edec3 Mon Sep 17 00:00:00 2001
+From: Moses Mrima <49630607+mosesmrima@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 12:00:00 +0000
+Subject: [PATCH 3/6] wayland: Let a trusted controller claim one client's
+ endpoint for a window
+
+SeatInterface::claimWindowInput(surface) detaches the per-connection
+endpoint of the surface's client from the physical seat so that a
+trusted compositor component can deliver keyboard and pointer events
+to that one surface while the user keeps typing elsewhere. The claim
+is refused when:
+
+ - the surface is unmapped, a drag or touch sequence is active, or
+   the physical keyboard or pointer focus is on that client;
+ - the client has no keyboard bound through its endpoint;
+ - the client holds desktop-wide privileges (wlr data control, fake
+   input or Plasma window management), which a window-scoped grant
+   could not contain.
+
+While claimed, the endpoint only accepts focus for the claimed
+surface, the client's current selection offers are withdrawn, and
+the endpoint keeps its own keymap and repeat settings.
+releaseWindowInput() restores the hardware keymap and repeat info,
+clears focus and emits windowInputEnded(). Disconnecting the client
+also releases the claim.
+
+releaseWindowInputView() is exported only so an out-of-tree plugin
+could release a single endpoint without an ABI change; an in-tree
+version would drop it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/wayland/seat.cpp | 100 +++++++++++++++++++++++++++++++++++++++++++
+ src/wayland/seat.h   |   5 +++
+ src/wayland/seat_p.h |   1 +
+ 3 files changed, 106 insertions(+)
+
+diff --git a/src/wayland/seat.cpp b/src/wayland/seat.cpp
+index f282a9a226..95df1a0a39 100644
+--- a/src/wayland/seat.cpp
++++ b/src/wayland/seat.cpp
+@@ -112,6 +112,20 @@ SeatInterface::SeatInterface(Display *display, const QString &name, SeatInterfac
+     d->capabilities = physical->d->capabilities;
+ }
+ 
++static QSet<wl_client *> windowInputClients;
++static QHash<wl_client *, quint32> firstHumanSerial;
++
++bool SeatInterface::rejectsWindowInputSerial(wl_client *client, quint32 serial)
++{
++    const auto start = firstHumanSerial.constFind(client);
++    return windowInputOwnsClient(client) || (start != firstHumanSerial.cend() && qint32(serial - start.value()) < 0);
++}
++
++bool SeatInterface::windowInputOwnsClient(wl_client *client)
++{
++    return windowInputClients.contains(client);
++}
++
+ void SeatInterface::enableWindowInputRouting()
+ {
+     if (d->routeBindings) {
+@@ -151,6 +165,10 @@ SeatInterface *SeatInterfacePrivate::bindingSeat(wl_client *client)
+     auto *binding = new SeatInterface(display, name, q, connection);
+     bindings.insert(connection, binding);
+     QObject::connect(connection, &ClientConnection::disconnected, q, [this, connection, binding] {
++        if (binding->d->windowInputClaimed) {
++            binding->releaseWindowInput();
++        }
++        firstHumanSerial.remove(connection->client());
+         bindings.remove(connection);
+         binding->deleteLater();
+     });
+@@ -171,6 +189,82 @@ SeatInterface *SeatInterfacePrivate::endpointFor(ClientConnection *client) const
+     return binding && binding->d->windowInputClaimed ? nullptr : (binding ? binding : q);
+ }
+ 
++SeatInterface *SeatInterface::claimWindowInput(SurfaceInterface *surface)
++{
++    if (d->physical || !surface || !surface->isMapped() || isDrag() || isTouchSequence()) {
++        return nullptr;
++    }
++    auto *client = surface->client();
++    if (!focusedKeyboardSurface() || focusedKeyboardSurface()->client() == client ||
++        (focusedPointerSurface() && focusedPointerSurface()->client() == client)) {
++        return nullptr;
++    }
++    auto *view = d->bindings.value(client);
++    // A keyboard-only seat can still authorize capture. Each pointer operation
++    // checks for a bound pointer on this same view at dispatch time.
++    if (!view || view->d->windowInputClaimed || !KeyboardInterfacePrivate::get(view->keyboard())->resourceMap().contains(client->client())) {
++        return nullptr;
++    }
++    // Restrict the trial to ordinary native applications. A client already
++    // holding desktop-wide control cannot be confined by a window grant.
++    bool privileged = false;
++    wl_client_for_each_resource(client->client(), [](wl_resource *resource, void *data) {
++        const QByteArray iface(wl_resource_get_class(resource));
++        if (iface == "zwlr_data_control_manager_v1" || iface == "zwlr_data_control_device_v1" ||
++            iface == "org_kde_kwin_fake_input" || iface == "org_kde_plasma_window_management") {
++            *static_cast<bool *>(data) = true;
++            return WL_ITERATOR_STOP;
++        }
++        return WL_ITERATOR_CONTINUE;
++    }, &privileged);
++    if (privileged) {
++        return nullptr;
++    }
++    view->d->windowInputClaimed = true;
++    view->d->claimedSurface = surface;
++    windowInputClients.insert(client->client());
++    for (auto *device : d->dataDevicesForSurface(surface)) {
++        device->sendSelection(nullptr);
++    }
++    for (auto *device : std::as_const(d->primarySelectionDevices)) {
++        if (device->client() == client->client()) {
++            device->sendSelection(nullptr);
++        }
++    }
++    return view;
++}
++
++void SeatInterface::releaseWindowInput()
++{
++    if (!d->physical) {
++        // Compatibility with the original single-grant caller and teardown.
++        const auto endpoints = d->bindings.values();
++        for (auto *view : endpoints) view->releaseWindowInput();
++        return;
++    }
++    if (!d->windowInputClaimed) return;
++    auto *physical = d->physical;
++    setFocusedKeyboardSurface(nullptr);
++    notifyPointerLeave();
++    auto *client = d->bindingClient->client();
++    windowInputClients.remove(client);
++    firstHumanSerial.insert(client, display()->nextSerial());
++    d->claimedSurface = nullptr;
++    d->windowInputClaimed = false;
++    const auto *hardware = KeyboardInterfacePrivate::get(physical->keyboard());
++    keyboard()->setKeymap(hardware->keymap);
++    keyboard()->setRepeatInfo(hardware->keyRepeat.charactersPerSecond, hardware->keyRepeat.delay);
++    Q_EMIT windowInputEnded();
++    Q_EMIT physical->windowInputEnded();
++}
++
++// The exported entry point lets a matching plugin require per-view release
++// without changing the ABI of the installed SeatInterface class.
++KWIN_EXPORT void releaseWindowInputView(SeatInterface *view)
++{
++    if (view && SeatInterfacePrivate::get(view)->physical) view->releaseWindowInput();
++}
++
+ SeatInterface::~SeatInterface()
+ {
+     if (d->display && !d->physical) {
+@@ -604,6 +698,9 @@ void SeatInterface::notifyPointerEnter(SurfaceInterface *surface, const QPointF
+ 
+ void SeatInterface::notifyPointerEnter(SurfaceInterface *surface, const QPointF &position, const QMatrix4x4 &transformation)
+ {
++    if (d->physical && surface && surface != d->claimedSurface) {
++        return;
++    }
+     if (!d->pointer) {
+         return;
+     }
+@@ -955,6 +1052,9 @@ SurfaceInterface *SeatInterface::focusedKeyboardSurface() const
+ 
+ void SeatInterface::setFocusedKeyboardSurface(SurfaceInterface *surface, const QList<quint32> &keys)
+ {
++    if (d->physical && surface && surface != d->claimedSurface) {
++        return;
++    }
+     if (!d->keyboard) {
+         return;
+     }
+diff --git a/src/wayland/seat.h b/src/wayland/seat.h
+index 4f29f283cf..4d66877d0f 100644
+--- a/src/wayland/seat.h
++++ b/src/wayland/seat.h
+@@ -628,8 +628,13 @@ public:
+ 
+     // Called by the trusted private compositor controller before applications bind.
+     void enableWindowInputRouting();
++    SeatInterface *claimWindowInput(SurfaceInterface *surface);
++    void releaseWindowInput();
++    static bool windowInputOwnsClient(wl_client *client);
++    static bool rejectsWindowInputSerial(wl_client *client, quint32 serial);
+ 
+ Q_SIGNALS:
++    void windowInputEnded();
+     void hasPointerChanged(bool);
+     void hasKeyboardChanged(bool);
+     void hasTouchChanged(bool);
+diff --git a/src/wayland/seat_p.h b/src/wayland/seat_p.h
+index 6b0e3496d5..dc4615d534 100644
+--- a/src/wayland/seat_p.h
++++ b/src/wayland/seat_p.h
+@@ -48,6 +48,7 @@ public:
+     QHash<ClientConnection *, SeatInterface *> bindings;
+     QSet<wl_client *> preexistingClients;
+     bool windowInputClaimed = false;
++    QPointer<SurfaceInterface> claimedSurface;
+ 
+     void sendCapabilities();
+     QList<DataDeviceInterface *> dataDevicesForSurface(SurfaceInterface *surface) const;

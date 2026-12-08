@@ -1,0 +1,75 @@
+From 2a3ca90f49afafae01c77cf7e891e5c1e5ea47ba Mon Sep 17 00:00:00 2001
+From: Moses Mrima <49630607+mosesmrima@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 12:00:00 +0000
+Subject: [PATCH 4/7] wayland/seat: End a window grant when the user interacts
+ with its client
+
+The human always wins. Whenever the physical seat is about to give
+keyboard focus, pointer focus or a touch point to a surface of a
+client that holds a grant, release the grant first: its devices move
+back to the physical seat and the human event is delivered normally.
+
+A new grant requires a fresh selection in the trusted picker.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/wayland/meta-wayland-seat.c |  8 +++++++-
+ src/wayland/trial-seat.inc      | 12 ++++++++++++
+ 2 files changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/src/wayland/meta-wayland-seat.c b/src/wayland/meta-wayland-seat.c
+index 2ecc3c7dd..d9bcd6090 100644
+--- a/src/wayland/meta-wayland-seat.c
++++ b/src/wayland/meta-wayland-seat.c
+@@ -222,6 +222,7 @@ default_focus (MetaWaylandEventHandler *handler,
+   MetaWaylandSeat *seat = user_data;
+   ClutterInputCapabilities caps;
+ 
++  yield_to_human (seat, surface);
+   if (sequence)
+     {
+       if (surface != meta_wayland_touch_get_surface (seat->touch, sequence))
+@@ -492,7 +493,11 @@ meta_wayland_seat_update (MetaWaylandSeat    *seat,
+     case CLUTTER_TOUCH_UPDATE:
+     case CLUTTER_TOUCH_END:
+       if (meta_wayland_seat_has_touch (seat))
+-        meta_wayland_touch_update (seat->touch, event);
++        {
++          meta_wayland_touch_update (seat->touch, event);
++          yield_to_human (seat, meta_wayland_touch_get_surface (seat->touch,
++                           clutter_event_get_event_sequence (event)));
++        }
+       break;
+ 
+     default:
+@@ -572,6 +577,7 @@ void
+ meta_wayland_seat_set_input_focus (MetaWaylandSeat    *seat,
+                                    MetaWaylandSurface *surface)
+ {
++  yield_to_human (seat, surface);
+   if (seat->input_focus == surface)
+     return;
+ 
+diff --git a/src/wayland/trial-seat.inc b/src/wayland/trial-seat.inc
+index 5ba99fa46..e371d3834 100644
+--- a/src/wayland/trial-seat.inc
++++ b/src/wayland/trial-seat.inc
+@@ -110,6 +110,18 @@ meta_trial_active (MetaWindow *window)
+   return grant_for_surface (surface) != NULL;
+ }
+ 
++static void
++yield_to_human (MetaWaylandSeat *seat, MetaWaylandSurface *surface)
++{
++  MetaWaylandCompositor *compositor = seat->compositor;
++  if (seat != compositor->seat || !surface || !surface->resource)
++    return;
++  MetaWaylandWindowGrant *grant = meta_wayland_window_grant_for_client (
++    compositor, wl_resource_get_client (surface->resource));
++  if (grant)
++    release_trial (grant);
++}
++
+ static MetaWaylandSeat *
+ device_seat_for_client (MetaWaylandSeat *seat, struct wl_client *client)
+ {

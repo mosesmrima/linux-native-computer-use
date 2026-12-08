@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "repository": "mosesmrima/linux-native-computer-use",
+  "builds": [
+    {
+      "id": "debian-13-gnome-amd64",
+      "desktop": "gnome",
+      "distro": "debian",
+      "release": "13",
+      "arch": "amd64",
+      "format": "deb",
+      "tag": "compositor-v1",
+      "asset": "native-window-control-gnome_0.1.experimental2_amd64.deb",
+      "sha256": "9e0b85f3b0beead9999b55ef16aa38c46f47ca634440ff6deb2027f3bf8e8d68",
+      "file": "native-window-control-gnome_0.1~experimental2_amd64.deb",
+      "requires": {
+        "gnome-shell": "48.7-0+deb13u2",
+        "libmutter-16-0": "48.7-0+deb13u1"
+      },
+      "sources": [
+        {
+          "asset": "mutter_48.7-0.deb13u1.debian.tar.xz",
+          "sha256": "0d39be3958b81b0832dc3eea40f5b3c3d8575cc17ecb8fb98e46bcbaf7b68952",
+          "file": "mutter_48.7-0+deb13u1.debian.tar.xz"
+        },
+        {
+          "asset": "mutter_48.7-0.deb13u1.dsc",
+          "sha256": "65ccc1a12e1ebe34f17b1d8338ee7692a0b3fce58cce45a62c96e4dacb9223e2",
+          "file": "mutter_48.7-0+deb13u1.dsc"
+        },
+        {
+          "asset": "mutter_48.7.orig.tar.xz",
+          "sha256": "ec102aa3cbb0e39001206627aca3055314555f70609de5e6c2b7efcd1fa90f20"
+        },
+        {
+          "asset": "native-window-control-project-source_0.1.experimental2.tar",
+          "sha256": "6827aeced5925ddec2589fb2fff32e47b45d9051e08ec0f4ee1dc5f81714d450"
+        }
+      ],
+      "status": "qualified"
+    },
+    {
+      "id": "debian-13-kde-amd64",
+      "desktop": "kde",
+      "distro": "debian",
+      "release": "13",
+      "arch": "amd64",
+      "format": "deb",
+      "tag": "compositor-v1",
+      "asset": "native-window-control-kde_0.1.experimental2_amd64.deb",
+      "sha256": "f484bf3937ffb79532631eda2c957b0accc7fae0612046e8356a715125e408fe",
+      "file": "native-window-control-kde_0.1~experimental2_amd64.deb",
+      "requires": {
+        "kwin-wayland": "4:6.3.6-1+deb13u1",
+        "libkwin6": "4:6.3.6-1+deb13u1"
+      },
+      "sources": [
+        {
+          "asset": "kwin_6.3.6-1.deb13u1.debian.tar.xz",
+          "sha256": "90e678b292f0017a47362cb4876c99516d5e18148bcda728d68f773bfcac8e84",
+          "file": "kwin_6.3.6-1+deb13u1.debian.tar.xz"
+        },
+        {
+          "asset": "kwin_6.3.6-1.deb13u1.dsc",
+          "sha256": "d669483d24acc6f4ae93544dc008a864a47223e8278e72351c11c2714e370023",
+          "file": "kwin_6.3.6-1+deb13u1.dsc"
+        },
+        {
+          "asset": "kwin_6.3.6.orig.tar.xz",
+          "sha256": "27f2205f06d58f1d1f480d2a94ae24022c2f95b9c1fdc5a549f8e143713fce12"
+        },
+        {
+          "asset": "kwin_6.3.6.orig.tar.xz.asc",
+          "sha256": "d5828ad8ac94bfdf10a7bc8e05a335064d3be3e548cf86fbcb89e645aa4b35eb"
+        },
+        {
+          "asset": "native-window-control-project-source_0.1.experimental2.tar",
+          "sha256": "6827aeced5925ddec2589fb2fff32e47b45d9051e08ec0f4ee1dc5f81714d450"
+        }
+      ],
+      "status": "qualified"
+    }
+  ]
+}

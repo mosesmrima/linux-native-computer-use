@@ -1,0 +1,478 @@
+From 25bf59c8a72be07c43cfaf1f3967cd84f10ee9a7 Mon Sep 17 00:00:00 2001
+From: Moses Mrima <49630607+mosesmrima@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 12:00:00 +0000
+Subject: [PATCH 6/7] wayland/keyboard: Add bounded text and key-chord
+ synthesis for grant keyboards
+
+Three helpers synthesize keyboard input on a grant keyboard only;
+each refuses to run on the physical seat's keyboard.
+
+ - type_printable() maps printable ASCII through the client's current
+   keymap, using only unmodified, Shift and level-three keys from the
+   alphanumeric block. Shortcut modifiers are never searched.
+ - key() sends one entry of a fixed allow-list of editing and
+   navigation chords (Return, BackSpace, Tab, Escape, arrows, Home,
+   End, Delete, Ctrl+a, Ctrl+z, Shift+Left, Shift+Right).
+ - unicode() sends up to 256 printable code points by temporarily
+   sending the focused client private one-level keymaps built on
+   ordinary letter keycodes, then restores the original keymap. All
+   file descriptors are reserved before the first key is sent and no
+   seat-global keymap changes.
+
+Modifier state lives in a private xkb_state for the duration of the
+call and is re-broadcast afterwards. meta_wayland_keyboard_broadcast_key()
+becomes non-static for these helpers.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/wayland/meta-wayland-keyboard.c | 405 +++++++++++++++++++++++++++-
+ src/wayland/meta-wayland-keyboard.h |   5 +
+ 2 files changed, 409 insertions(+), 1 deletion(-)
+
+diff --git a/src/wayland/meta-wayland-keyboard.c b/src/wayland/meta-wayland-keyboard.c
+index dda668bec..5fe87f625 100644
+--- a/src/wayland/meta-wayland-keyboard.c
++++ b/src/wayland/meta-wayland-keyboard.c
+@@ -56,6 +56,8 @@
+ #include "core/meta-anonymous-file.h"
+ #include "wayland/meta-wayland-private.h"
+ 
++gboolean meta_trial_keyboard_unicode (MetaWaylandKeyboard *keyboard, const char *text);
++
+ typedef struct
+ {
+   struct xkb_keymap *keymap;
+@@ -264,7 +266,7 @@ keyboard_handle_focus_surface_destroy (struct wl_listener *listener, void *data)
+   meta_wayland_keyboard_set_focus (keyboard, NULL);
+ }
+ 
+-static gboolean
++gboolean
+ meta_wayland_keyboard_broadcast_key (MetaWaylandKeyboard *keyboard,
+                                      uint32_t             time,
+                                      uint32_t             key,
+@@ -975,3 +977,404 @@ meta_wayland_keyboard_route_client (MetaWaylandKeyboard *from,
+     }
+   return moved;
+ }
++
++
++typedef struct
++{
++  xkb_keycode_t key;
++  unsigned int modifiers;
++} TrialKeystroke;
++
++/* Restrict synthesized text to the text-producing section of the keyboard.
++ * A multimedia or keypad key can share a Unicode representation yet trigger
++ * a different action in a toolkit. */
++static gboolean
++is_text_key (struct xkb_keymap *map, xkb_keycode_t keycode)
++{
++  const char *name = xkb_keymap_key_get_name (map, keycode);
++  if (!name)
++    return FALSE;
++  return g_str_has_prefix (name, "AE") || g_str_has_prefix (name, "AD") ||
++         g_str_has_prefix (name, "AC") || g_str_has_prefix (name, "AB") ||
++         g_str_equal (name, "TLDE") || g_str_equal (name, "BKSL") ||
++         g_str_equal (name, "LSGT") || g_str_equal (name, "SPCE");
++}
++
++static void
++trial_send_key (MetaWaylandKeyboard *keyboard, xkb_keycode_t key, gboolean down)
++{
++  /* The Wayland evdev key number is the XKB keycode minus eight. */
++  meta_wayland_keyboard_broadcast_key (keyboard, g_get_monotonic_time () / 1000,
++                                       key - 8, down ? WL_KEYBOARD_KEY_STATE_PRESSED :
++                                                       WL_KEYBOARD_KEY_STATE_RELEASED);
++}
++
++static void
++trial_set_modifiers (MetaWaylandKeyboard *keyboard,
++                     const xkb_keycode_t keys[2],
++                     unsigned int from, unsigned int to)
++{
++  for (unsigned int i = 0; i < 2; i++)
++    {
++      const unsigned int mask = 1U << i;
++      if ((from ^ to) & mask)
++        {
++          gboolean down = (to & mask) != 0;
++          trial_send_key (keyboard, keys[i], down);
++          xkb_state_update_key (keyboard->xkb_info.state, keys[i],
++                                down ? XKB_KEY_DOWN : XKB_KEY_UP);
++          meta_wayland_keyboard_broadcast_modifiers (keyboard);
++        }
++    }
++}
++
++gboolean
++meta_trial_keyboard_type_printable (MetaWaylandKeyboard *keyboard, const char *text)
++{
++  TrialKeystroke table[95] = {0};
++  xkb_keycode_t modifiers[2] = {XKB_KEYCODE_INVALID, XKB_KEYCODE_INVALID};
++  MetaWaylandSeat *seat = meta_wayland_input_device_get_seat (META_WAYLAND_INPUT_DEVICE (keyboard));
++  struct xkb_keymap *map = keyboard->xkb_info.keymap;
++  if (!text || !*text || strnlen (text, 257) > 256 ||
++      seat == seat->compositor->seat ||
++      wl_list_empty (&keyboard->focus_resource_list) || !map)
++    return FALSE;
++
++  struct xkb_state *state = xkb_state_new (map);
++  if (!state)
++    return FALSE;
++  xkb_layout_index_t group = xkb_state_serialize_layout (keyboard->xkb_info.state,
++                                                         XKB_STATE_LAYOUT_EFFECTIVE);
++  xkb_keycode_t first = MAX (8, xkb_keymap_min_keycode (map));
++  xkb_keycode_t last = xkb_keymap_max_keycode (map);
++  xkb_state_update_mask (state, 0, 0, 0, 0, 0, group);
++  for (xkb_keycode_t key = first; key <= last; key++)
++    {
++      xkb_keysym_t sym = xkb_state_key_get_one_sym (state, key);
++      if (sym == XKB_KEY_Shift_L)
++        modifiers[0] = key;
++      if (sym == XKB_KEY_ISO_Level3_Shift)
++        modifiers[1] = key;
++    }
++
++  /* Prefer an unmodified key. Only Shift and level-three shift may be used
++   * to produce text. Never search through shortcut modifiers. */
++  for (unsigned int combo = 0; combo < 4; combo++)
++    {
++      if (((combo & 1) && modifiers[0] == XKB_KEYCODE_INVALID) ||
++          ((combo & 2) && modifiers[1] == XKB_KEYCODE_INVALID))
++        continue;
++      for (unsigned int i = 0; i < 2; i++)
++        if (combo & (1U << i))
++          xkb_state_update_key (state, modifiers[i], XKB_KEY_DOWN);
++      for (xkb_keycode_t key = first; key <= last; key++)
++        {
++          if (!is_text_key (map, key))
++            continue;
++          uint32_t codepoint = xkb_keysym_to_utf32 (xkb_state_key_get_one_sym (state, key));
++          if (codepoint >= 32 && codepoint <= 126 && !table[codepoint - 32].key)
++            table[codepoint - 32] = (TrialKeystroke) {key, combo};
++        }
++      for (unsigned int i = 0; i < 2; i++)
++        if (combo & (1U << i))
++          xkb_state_update_key (state, modifiers[i], XKB_KEY_UP);
++    }
++
++  for (const unsigned char *p = (const unsigned char *)text; *p; p++)
++    if (*p < 32 || *p > 126 || !table[*p - 32].key)
++      {
++        xkb_state_unref (state);
++        return FALSE;
++      }
++
++  /* No external events interleave with this bounded dispatch. Its modifier
++   * state belongs exclusively to the target logical keyboard, including the
++   * final resynchronization. */
++  struct xkb_state *saved = keyboard->xkb_info.state;
++  keyboard->xkb_info.state = state;
++  xkb_state_update_mask (state, 0, 0, 0, 0, 0, group);
++  meta_wayland_keyboard_broadcast_modifiers (keyboard);
++  unsigned int active = 0;
++  for (const unsigned char *p = (const unsigned char *)text; *p; p++)
++    {
++      TrialKeystroke stroke = table[*p - 32];
++      trial_set_modifiers (keyboard, modifiers, active, stroke.modifiers);
++      active = stroke.modifiers;
++      trial_send_key (keyboard, stroke.key, TRUE);
++      trial_send_key (keyboard, stroke.key, FALSE);
++    }
++  trial_set_modifiers (keyboard, modifiers, active, 0);
++  keyboard->xkb_info.state = saved;
++  meta_wayland_keyboard_broadcast_modifiers (keyboard);
++  xkb_state_unref (state);
++  return TRUE;
++}
++
++typedef struct
++{
++  const char *name;
++  const char *physical_name;
++  xkb_keysym_t symbol;
++  xkb_keysym_t modifier;
++} TrialChord;
++
++static const TrialChord chords[] = {
++  { "Return", "RTRN", XKB_KEY_Return },
++  { "BackSpace", "BKSP", XKB_KEY_BackSpace },
++  { "Tab", "TAB", XKB_KEY_Tab },
++  { "Escape", "ESC", XKB_KEY_Escape },
++  { "Left", "LEFT", XKB_KEY_Left },
++  { "Right", "RGHT", XKB_KEY_Right },
++  { "Up", "UP", XKB_KEY_Up },
++  { "Down", "DOWN", XKB_KEY_Down },
++  { "Home", "HOME", XKB_KEY_Home },
++  { "End", "END", XKB_KEY_End },
++  { "Delete", "DELE", XKB_KEY_Delete },
++  { "Ctrl+a", NULL, XKB_KEY_a, XKB_KEY_Control_L },
++  { "Ctrl+z", NULL, XKB_KEY_z, XKB_KEY_Control_L },
++  { "Shift+Left", "LEFT", XKB_KEY_Left, XKB_KEY_Shift_L },
++  { "Shift+Right", "RGHT", XKB_KEY_Right, XKB_KEY_Shift_L },
++};
++
++gboolean
++meta_trial_keyboard_key (MetaWaylandKeyboard *keyboard,
++                         const char          *name)
++{
++  const TrialChord *chord = NULL;
++  MetaWaylandSeat *seat = meta_wayland_input_device_get_seat (META_WAYLAND_INPUT_DEVICE (keyboard));
++  struct xkb_keymap *map = keyboard->xkb_info.keymap;
++  if (seat == seat->compositor->seat || !map || wl_list_empty (&keyboard->focus_resource_list) || !name)
++    return FALSE;
++  for (guint i = 0; i < G_N_ELEMENTS (chords); i++)
++    if (g_str_equal (name, chords[i].name))
++      {
++        chord = &chords[i];
++        break;
++      }
++  if (!chord)
++    return FALSE;
++
++  struct xkb_state *saved = keyboard->xkb_info.state;
++  struct xkb_state *state = xkb_state_new (map);
++  if (!state)
++    return FALSE;
++  xkb_state_update_mask (state, 0, 0, 0, 0, 0, xkb_state_serialize_layout (saved, XKB_STATE_LAYOUT_EFFECTIVE));
++  xkb_keycode_t key = XKB_KEYCODE_INVALID;
++  if (chord->physical_name)
++    key = xkb_keymap_key_by_name (map, chord->physical_name);
++  else
++    for (xkb_keycode_t k = MAX (8, xkb_keymap_min_keycode (map)); k <= xkb_keymap_max_keycode (map); k++)
++      if (is_text_key (map, k) && xkb_state_key_get_one_sym (state, k) == chord->symbol)
++        {
++          key = k;
++          break;
++        }
++  if (key == XKB_KEYCODE_INVALID || key < 8 || xkb_state_key_get_one_sym (state, key) != chord->symbol)
++    goto unsupported;
++
++  xkb_keycode_t modifiers[2] = { XKB_KEYCODE_INVALID, XKB_KEYCODE_INVALID };
++  if (chord->modifier)
++    {
++      gboolean ctrl = chord->modifier == XKB_KEY_Control_L;
++      xkb_mod_index_t index = xkb_keymap_mod_get_index (map, ctrl ? XKB_MOD_NAME_CTRL : XKB_MOD_NAME_SHIFT);
++      modifiers[0] = xkb_keymap_key_by_name (map, ctrl ? "LCTL" : "LFSH");
++      if (index >= sizeof (xkb_mod_mask_t) * 8 || modifiers[0] == XKB_KEYCODE_INVALID ||
++          xkb_state_key_get_one_sym (state, modifiers[0]) != chord->modifier)
++        goto unsupported;
++      xkb_state_update_key (state, modifiers[0], XKB_KEY_DOWN);
++      if (xkb_state_serialize_mods (state, XKB_STATE_MODS_EFFECTIVE) != ((xkb_mod_mask_t) 1 << index) ||
++          xkb_state_key_get_one_sym (state, key) != chord->symbol)
++        goto unsupported;
++      xkb_state_update_key (state, modifiers[0], XKB_KEY_UP);
++    }
++
++  keyboard->xkb_info.state = state;
++  meta_wayland_keyboard_broadcast_modifiers (keyboard);
++  if (chord->modifier)
++    trial_set_modifiers (keyboard, modifiers, 0, 1);
++  trial_send_key (keyboard, key, TRUE);
++  trial_send_key (keyboard, key, FALSE);
++  if (chord->modifier)
++    trial_set_modifiers (keyboard, modifiers, 1, 0);
++  keyboard->xkb_info.state = saved;
++  meta_wayland_keyboard_broadcast_modifiers (keyboard);
++  xkb_state_unref (state);
++  return TRUE;
++
++unsupported:
++  xkb_state_unref (state);
++  return FALSE;
++}
++
++#define TRIAL_UNICODE_LENGTH 256
++#define TRIAL_MAP_KEYS 26
++#define TRIAL_MAP_COUNT ((TRIAL_UNICODE_LENGTH + TRIAL_MAP_KEYS - 1) / TRIAL_MAP_KEYS)
++
++/* The original evdev code of an ordinary letter is used for each synthetic
++ * symbol. Toolkits can keep their normal hardware-code to DOM-code mapping. */
++static const char *const text_key_names[TRIAL_MAP_KEYS] = {
++  "AD01", "AD02", "AD03", "AD04", "AD05", "AD06", "AD07", "AD08", "AD09", "AD10",
++  "AC01", "AC02", "AC03", "AC04", "AC05", "AC06", "AC07", "AC08", "AC09",
++  "AB01", "AB02", "AB03", "AB04", "AB05", "AB06", "AB07"
++};
++
++typedef struct
++{
++  guint first;
++  guint end;
++  guint n_symbols;
++  gunichar symbols[TRIAL_MAP_KEYS];
++  MetaAnonymousFile *file;
++} TrialUnicodeMap;
++
++typedef struct
++{
++  struct wl_resource *resource;
++  int fd[TRIAL_MAP_COUNT + 1];
++} TrialMapRecipient;
++
++static MetaAnonymousFile *
++compile_unicode_map (struct xkb_context    *context,
++                     const TrialUnicodeMap *chunk,
++                     const xkb_keycode_t    codes[TRIAL_MAP_KEYS])
++{
++  g_autoptr (GString) text = g_string_new ("xkb_keymap { xkb_keycodes \"routed\" { minimum=8; maximum=255;");
++  for (guint i = 0; i < chunk->n_symbols; i++)
++    g_string_append_printf (text, " <%s>=%u;", text_key_names[i], codes[i]);
++  g_string_append (text, " }; xkb_types \"routed\" { type \"ONE_LEVEL\" { modifiers=None;"
++                   " map[None]=Level1; level_name[Level1]=\"Any\"; }; };"
++                   " xkb_compatibility \"routed\" {}; xkb_symbols \"routed\" {");
++  for (guint i = 0; i < chunk->n_symbols; i++)
++    g_string_append_printf (text, " key <%s> { type=\"ONE_LEVEL\", [ U%04X ] };",
++                            text_key_names[i], chunk->symbols[i]);
++  g_string_append (text, " }; };");
++
++  struct xkb_keymap *map = xkb_keymap_new_from_string (
++    context, text->str, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
++  if (!map)
++    return NULL;
++  struct xkb_state *state = xkb_state_new (map);
++  gboolean valid = state != NULL;
++  for (guint i = 0; valid && i < chunk->n_symbols; i++)
++    valid = xkb_state_key_get_utf32 (state, codes[i]) == chunk->symbols[i];
++  MetaAnonymousFile *file = valid ?
++    meta_anonymous_file_new (text->len + 1, (const guint8 *) text->str) : NULL;
++  if (state)
++    xkb_state_unref (state);
++  xkb_keymap_unref (map);
++  return file;
++}
++
++gboolean
++meta_trial_keyboard_unicode (MetaWaylandKeyboard *keyboard, const char *text)
++{
++  MetaWaylandSeat *seat = meta_wayland_input_device_get_seat (META_WAYLAND_INPUT_DEVICE (keyboard));
++  if (seat == seat->compositor->seat || !keyboard->focus_surface || !keyboard->focus_surface->resource ||
++      !keyboard->xkb_info.keymap_rofile || !keyboard->xkb_info.keymap ||
++      wl_list_empty (&keyboard->focus_resource_list) || !text || !*text ||
++      strnlen (text, 1025) > 1024 || !g_utf8_validate (text, -1, NULL))
++    return FALSE;
++
++  TrialUnicodeMap chunks[TRIAL_MAP_COUNT] = {0};
++  guint length = 0;
++  guint count = 1;
++  guint8 indices[TRIAL_UNICODE_LENGTH];
++  for (const char *p = text; *p; p = g_utf8_next_char (p))
++    {
++      gunichar cp = g_utf8_get_char (p);
++      if (length == TRIAL_UNICODE_LENGTH || !g_unichar_isprint (cp) ||
++          (cp != ' ' && g_unichar_isspace (cp)) || g_unichar_type (cp) == G_UNICODE_PRIVATE_USE)
++        return FALSE;
++      TrialUnicodeMap *chunk = &chunks[count - 1];
++      guint index = 0;
++      while (index < chunk->n_symbols && chunk->symbols[index] != cp)
++        index++;
++      if (index == TRIAL_MAP_KEYS)
++        {
++          g_assert (count < TRIAL_MAP_COUNT);
++          chunk = &chunks[count++];
++          chunk->first = length;
++          index = 0;
++        }
++      if (index == chunk->n_symbols)
++        chunk->symbols[chunk->n_symbols++] = cp;
++      indices[length++] = index;
++      chunk->end = length;
++    }
++
++  xkb_keycode_t codes[TRIAL_MAP_KEYS];
++  for (guint i = 0; i < TRIAL_MAP_KEYS; i++)
++    {
++      codes[i] = xkb_keymap_key_by_name (keyboard->xkb_info.keymap, text_key_names[i]);
++      if (codes[i] < 8 || codes[i] > 255)
++        return FALSE;
++    }
++  struct xkb_context *context = xkb_context_new (XKB_CONTEXT_NO_DEFAULT_INCLUDES |
++                                                  XKB_CONTEXT_NO_ENVIRONMENT_NAMES);
++  if (!context)
++    return FALSE;
++  gboolean sent = FALSE;
++  g_autoptr (GArray) recipients = g_array_new (FALSE, TRUE, sizeof (TrialMapRecipient));
++  for (guint i = 0; i < count; i++)
++    if (!(chunks[i].file = compile_unicode_map (context, &chunks[i], codes)))
++      goto out;
++
++  /* Reserve all file descriptors, including an original map for each receiver,
++   * before delivering any part of the string. No seat-global keymap change. */
++  struct wl_client *client = wl_resource_get_client (keyboard->focus_surface->resource);
++  struct wl_resource *resource;
++  wl_resource_for_each (resource, &keyboard->focus_resource_list)
++    {
++      if (recipients->len >= 32 || wl_resource_get_client (resource) != client)
++        goto out;
++      TrialMapRecipient recipient = { .resource = resource };
++      for (guint i = 0; i < G_N_ELEMENTS (recipient.fd); i++) recipient.fd[i] = -1;
++      g_array_append_val (recipients, recipient);
++      TrialMapRecipient *r = &g_array_index (recipients, TrialMapRecipient, recipients->len - 1);
++      MetaAnonymousFileMapmode mode = wl_resource_get_version (resource) < 7 ?
++        META_ANONYMOUS_FILE_MAPMODE_SHARED : META_ANONYMOUS_FILE_MAPMODE_PRIVATE;
++      for (guint i = 0; i <= count; i++)
++        {
++          MetaAnonymousFile *file = i == count ? keyboard->xkb_info.keymap_rofile : chunks[i].file;
++          if ((r->fd[i] = meta_anonymous_file_open_fd (file, mode)) < 0)
++            goto out;
++        }
++    }
++
++  for (guint i = 0; i <= count; i++)
++    {
++      gboolean restore = i == count;
++      MetaAnonymousFile *file = restore ? keyboard->xkb_info.keymap_rofile : chunks[i].file;
++      for (guint j = 0; j < recipients->len; j++)
++        {
++          TrialMapRecipient *r = &g_array_index (recipients, TrialMapRecipient, j);
++          wl_keyboard_send_keymap (r->resource, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, r->fd[i],
++                                   meta_anonymous_file_size (file));
++          if (!restore)
++            wl_keyboard_send_modifiers (r->resource, wl_display_next_serial (seat->wl_display), 0, 0, 0, 0);
++        }
++      if (!restore)
++        for (guint pos = chunks[i].first; pos < chunks[i].end; pos++)
++          {
++            xkb_keycode_t key = codes[indices[pos]];
++            trial_send_key (keyboard, key, TRUE);
++            trial_send_key (keyboard, key, FALSE);
++          }
++    }
++  meta_wayland_keyboard_broadcast_modifiers (keyboard);
++  sent = TRUE;
++
++out:
++  for (guint j = 0; j < recipients->len; j++)
++    {
++      TrialMapRecipient *r = &g_array_index (recipients, TrialMapRecipient, j);
++      for (guint i = 0; i <= count; i++)
++        if (r->fd[i] >= 0)
++          meta_anonymous_file_close_fd (r->fd[i]);
++    }
++  for (guint i = 0; i < count; i++)
++    if (chunks[i].file)
++      meta_anonymous_file_free (chunks[i].file);
++  xkb_context_unref (context);
++  return sent;
++}
+diff --git a/src/wayland/meta-wayland-keyboard.h b/src/wayland/meta-wayland-keyboard.h
+index 02f609788..d62395238 100644
+--- a/src/wayland/meta-wayland-keyboard.h
++++ b/src/wayland/meta-wayland-keyboard.h
+@@ -54,6 +54,8 @@ G_DECLARE_FINAL_TYPE (MetaWaylandKeyboard, meta_wayland_keyboard,
+                       META, WAYLAND_KEYBOARD,
+                       MetaWaylandInputDevice)
+ 
++gboolean meta_wayland_keyboard_broadcast_key (MetaWaylandKeyboard *keyboard, uint32_t time, uint32_t key, uint32_t state);
++
+ void meta_wayland_keyboard_enable (MetaWaylandKeyboard *keyboard);
+ 
+ void meta_wayland_keyboard_disable (MetaWaylandKeyboard *keyboard);
+@@ -85,3 +87,6 @@ gboolean meta_wayland_keyboard_can_popup (MetaWaylandKeyboard *keyboard,
+ gboolean meta_wayland_keyboard_route_client (MetaWaylandKeyboard *from,
+                                               MetaWaylandKeyboard *to,
+                                               struct wl_client *client);
++
++gboolean meta_trial_keyboard_type_printable (MetaWaylandKeyboard *keyboard, const char *text);
++gboolean meta_trial_keyboard_key (MetaWaylandKeyboard *keyboard, const char *name);

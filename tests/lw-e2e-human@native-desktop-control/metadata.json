@@ -1,0 +1,7 @@
+{
+  "uuid": "lw-e2e-human@native-desktop-control",
+  "name": "linux-window Wayland e2e: the human's hands",
+  "description": "Switch windows and click in the private headless tests/e2e_wayland.sh desktop only",
+  "shell-version": ["46", "47", "48"],
+  "version": 1
+}

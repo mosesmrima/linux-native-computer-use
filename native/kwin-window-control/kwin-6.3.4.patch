@@ -1,0 +1,600 @@
+--- a/src/wayland/datacontroldevice_v1.cpp
++++ b/src/wayland/datacontroldevice_v1.cpp
+@@ -46,6 +46,9 @@
+ 
+ void DataControlDeviceV1InterfacePrivate::zwlr_data_control_device_v1_set_selection(Resource *resource, wl_resource *source)
+ {
++    if (SeatInterface::windowInputOwnsClient(resource->client())) {
++        return;
++    }
+     DataControlSourceV1Interface *dataSource = nullptr;
+ 
+     if (source) {
+@@ -65,6 +68,9 @@
+ 
+ void DataControlDeviceV1InterfacePrivate::zwlr_data_control_device_v1_set_primary_selection(Resource *resource, wl_resource *source)
+ {
++    if (SeatInterface::windowInputOwnsClient(resource->client())) {
++        return;
++    }
+     DataControlSourceV1Interface *dataSource = nullptr;
+ 
+     if (source) {
+--- a/src/wayland/datacontroloffer_v1.cpp
++++ b/src/wayland/datacontroloffer_v1.cpp
+@@ -14,6 +14,8 @@
+ // system
+ #include <unistd.h>
+ 
++#include "seat.h"
++
+ namespace KWin
+ {
+ class DataControlOfferV1InterfacePrivate : public QtWaylandServer::zwlr_data_control_offer_v1
+@@ -49,6 +51,10 @@
+ 
+ void DataControlOfferV1InterfacePrivate::zwlr_data_control_offer_v1_receive(Resource *resource, const QString &mimeType, qint32 fd)
+ {
++    if (SeatInterface::windowInputOwnsClient(resource->client())) {
++        close(fd);
++        return;
++    }
+     if (!source) {
+         close(fd);
+         return;
+--- a/src/wayland/datadevice.cpp
++++ b/src/wayland/datadevice.cpp
+@@ -121,6 +121,9 @@
+ 
+ void DataDeviceInterfacePrivate::data_device_set_selection(Resource *resource, wl_resource *source, uint32_t serial)
+ {
++    if (SeatInterface::rejectsWindowInputSerial(resource->client(), serial)) {
++        return;
++    }
+     DataSourceInterface *dataSource = DataSourceInterface::get(source);
+ 
+     if (dataSource && dataSource->supportedDragAndDropActions() && wl_resource_get_version(dataSource->resource()) >= WL_DATA_SOURCE_ACTION_SINCE_VERSION) {
+--- a/src/wayland/dataoffer.cpp
++++ b/src/wayland/dataoffer.cpp
+@@ -16,6 +16,8 @@
+ // system
+ #include <unistd.h>
+ 
++#include "seat.h"
++
+ namespace KWin
+ {
+ class DataOfferInterfacePrivate : public QtWaylandServer::wl_data_offer
+@@ -59,6 +61,10 @@
+ 
+ void DataOfferInterfacePrivate::data_offer_receive(Resource *resource, const QString &mime_type, int32_t fd)
+ {
++    if (SeatInterface::windowInputOwnsClient(resource->client())) {
++        close(fd);
++        return;
++    }
+     if (!source) {
+         close(fd);
+         return;
+--- a/src/wayland/keyboard.cpp
++++ b/src/wayland/keyboard.cpp
+@@ -29,6 +29,11 @@
+ 
+ void KeyboardInterfacePrivate::keyboard_bind_resource(Resource *resource)
+ {
++    auto *context = SeatInterfacePrivate::get(seat)->currentInputContext();
++    if (context != seat) {
++        get(context->keyboard())->keyboard_bind_resource(resource);
++        return;
++    }
+     const ClientConnection *focusedClient = focusedSurface ? focusedSurface->client() : nullptr;
+ 
+     if (resource->version() >= WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION) {
+@@ -49,7 +54,8 @@
+ 
+ QList<KeyboardInterfacePrivate::Resource *> KeyboardInterfacePrivate::keyboardsForClient(ClientConnection *client) const
+ {
+-    return resourceMap().values(client->client());
++    auto *endpoint = SeatInterfacePrivate::get(seat)->endpointFor(client);
++    return endpoint ? get(endpoint->keyboard())->resourceMap().values(client->client()) : QList<Resource *>{};
+ }
+ 
+ void KeyboardInterfacePrivate::sendLeave(SurfaceInterface *surface, quint32 serial)
+@@ -85,6 +91,12 @@
+ 
+ void KeyboardInterface::setKeymap(const QByteArray &content)
+ {
++    auto *routing = SeatInterfacePrivate::get(d->seat);
++    for (auto *endpoint : std::as_const(routing->bindings)) {
++        if (!SeatInterfacePrivate::get(endpoint)->windowInputClaimed) {
++            endpoint->keyboard()->setKeymap(content);
++        }
++    }
+     if (content.isNull()) {
+         return;
+     }
+@@ -251,6 +263,12 @@
+ 
+ void KeyboardInterface::setRepeatInfo(qint32 charactersPerSecond, qint32 delay)
+ {
++    auto *routing = SeatInterfacePrivate::get(d->seat);
++    for (auto *endpoint : std::as_const(routing->bindings)) {
++        if (!SeatInterfacePrivate::get(endpoint)->windowInputClaimed) {
++            endpoint->keyboard()->setRepeatInfo(charactersPerSecond, delay);
++        }
++    }
+     d->keyRepeat.charactersPerSecond = std::max(charactersPerSecond, 0);
+     d->keyRepeat.delay = std::max(delay, 0);
+     const auto keyboards = d->resourceMap();
+--- a/src/wayland/pointer.cpp
++++ b/src/wayland/pointer.cpp
+@@ -13,6 +13,7 @@
+ #include "pointergestures_v1_p.h"
+ #include "relativepointer_v1_p.h"
+ #include "seat.h"
++#include "seat_p.h"
+ #include "surface.h"
+ #include "utils/common.h"
+ #include "utils/resource.h"
+@@ -47,11 +48,17 @@
+ 
+ QList<PointerInterfacePrivate::Resource *> PointerInterfacePrivate::pointersForClient(ClientConnection *client) const
+ {
+-    return resourceMap().values(client->client());
++    auto *endpoint = SeatInterfacePrivate::get(seat)->endpointFor(client);
++    return endpoint ? get(endpoint->pointer())->resourceMap().values(client->client()) : QList<Resource *>{};
+ }
+ 
+ void PointerInterfacePrivate::pointer_set_cursor(Resource *resource, uint32_t serial, ::wl_resource *surface_resource, int32_t hotspot_x, int32_t hotspot_y)
+ {
++    auto *context = SeatInterfacePrivate::get(seat)->currentInputContext();
++    if (context != seat) {
++        get(context->pointer())->pointer_set_cursor(resource, serial, surface_resource, hotspot_x, hotspot_y);
++        return;
++    }
+     SurfaceInterface *surface = nullptr;
+ 
+     if (!focusedSurface) {
+@@ -99,6 +106,11 @@
+ 
+ void PointerInterfacePrivate::pointer_bind_resource(Resource *resource)
+ {
++    auto *context = SeatInterfacePrivate::get(seat)->currentInputContext();
++    if (context != seat) {
++        get(context->pointer())->pointer_bind_resource(resource);
++        return;
++    }
+     const ClientConnection *focusedClient = focusedSurface ? focusedSurface->client() : nullptr;
+ 
+     if (focusedClient && focusedClient->client() == resource->client()) {
+@@ -393,7 +405,7 @@
+ PointerInterface *PointerInterface::get(wl_resource *native)
+ {
+     if (PointerInterfacePrivate *pointerPrivate = resource_cast<PointerInterfacePrivate *>(native)) {
+-        return pointerPrivate->q;
++        return SeatInterfacePrivate::get(pointerPrivate->seat)->currentInputContext()->pointer();
+     }
+     return nullptr;
+ }
+--- a/src/wayland/primaryselectiondevice_v1.cpp
++++ b/src/wayland/primaryselectiondevice_v1.cpp
+@@ -47,6 +47,9 @@
+ 
+ void PrimarySelectionDeviceV1InterfacePrivate::zwp_primary_selection_device_v1_set_selection(Resource *resource, wl_resource *source, uint32_t serial)
+ {
++    if (SeatInterface::rejectsWindowInputSerial(resource->client(), serial)) {
++        return;
++    }
+     PrimarySelectionSourceV1Interface *dataSource = nullptr;
+ 
+     if (source) {
+--- a/src/wayland/primaryselectionoffer_v1.cpp
++++ b/src/wayland/primaryselectionoffer_v1.cpp
+@@ -14,6 +14,8 @@
+ // system
+ #include <unistd.h>
+ 
++#include "seat.h"
++
+ namespace KWin
+ {
+ class PrimarySelectionOfferV1InterfacePrivate : public QtWaylandServer::zwp_primary_selection_offer_v1
+@@ -51,6 +53,10 @@
+ 
+ void PrimarySelectionOfferV1InterfacePrivate::zwp_primary_selection_offer_v1_receive(Resource *resource, const QString &mimeType, qint32 fd)
+ {
++    if (SeatInterface::windowInputOwnsClient(resource->client())) {
++        close(fd);
++        return;
++    }
+     if (!source) {
+         close(fd);
+         return;
+--- a/src/wayland/seat.cpp
++++ b/src/wayland/seat.cpp
+@@ -6,6 +6,7 @@
+     SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
+ */
+ #include "seat.h"
++#include "clientconnection.h"
+ #include "abstract_data_source.h"
+ #include "datacontroldevice_v1.h"
+ #include "datacontrolsource_v1.h"
+@@ -59,12 +60,15 @@
+     return seat->d.get();
+ }
+ 
+-SeatInterfacePrivate::SeatInterfacePrivate(SeatInterface *q, Display *display, const QString &name)
+-    : QtWaylandServer::wl_seat(*display, s_version)
++SeatInterfacePrivate::SeatInterfacePrivate(SeatInterface *q, Display *display, const QString &name, bool advertise)
++    : QtWaylandServer::wl_seat()
+     , q(q)
+     , display(display)
+     , name(name)
+ {
++    if (advertise) {
++        init(*display, s_version);
++    }
+     textInputV1 = new TextInputV1Interface(q);
+     textInputV2 = new TextInputV2Interface(q);
+     textInputV3 = new TextInputV3Interface(q);
+@@ -83,13 +87,13 @@
+ 
+ void SeatInterfacePrivate::seat_get_pointer(Resource *resource, uint32_t id)
+ {
+-    PointerInterfacePrivate *pointerPrivate = PointerInterfacePrivate::get(pointer.get());
++    PointerInterfacePrivate *pointerPrivate = PointerInterfacePrivate::get(bindingSeat(resource->client())->pointer());
+     pointerPrivate->add(resource->client(), id, resource->version());
+ }
+ 
+ void SeatInterfacePrivate::seat_get_keyboard(Resource *resource, uint32_t id)
+ {
+-    KeyboardInterfacePrivate *keyboardPrivate = KeyboardInterfacePrivate::get(keyboard.get());
++    KeyboardInterfacePrivate *keyboardPrivate = KeyboardInterfacePrivate::get(bindingSeat(resource->client())->keyboard());
+     keyboardPrivate->add(resource->client(), id, resource->version());
+ }
+ 
+@@ -106,15 +110,186 @@
+ 
+ SeatInterface::SeatInterface(Display *display, const QString &name, QObject *parent)
+     : QObject(parent)
+-    , d(new SeatInterfacePrivate(this, display, name))
++    , d(new SeatInterfacePrivate(this, display, name, true))
+ {
+     DisplayPrivate *displayPrivate = DisplayPrivate::get(d->display);
+     displayPrivate->seats.append(this);
+ }
+ 
++SeatInterface::SeatInterface(Display *display, const QString &name, SeatInterface *physical, ClientConnection *client)
++    : QObject(physical)
++    , d(new SeatInterfacePrivate(this, display, name, false))
++{
++    d->physical = physical;
++    d->bindingClient = client;
++    d->capabilities = physical->d->capabilities;
++}
++
++static QSet<wl_client *> windowInputClients;
++static QHash<wl_client *, quint32> firstHumanSerial;
++
++bool SeatInterface::rejectsWindowInputSerial(wl_client *client, quint32 serial)
++{
++    const auto start = firstHumanSerial.constFind(client);
++    return windowInputOwnsClient(client) || (start != firstHumanSerial.cend() && qint32(serial - start.value()) < 0);
++}
++
++bool SeatInterface::windowInputOwnsClient(wl_client *client)
++{
++    return windowInputClients.contains(client);
++}
++
++void SeatInterface::enableWindowInputRouting()
++{
++    if (d->routeBindings) {
++        return;
++    }
++    // A plugin may be loaded after a client bound its keyboard. Preserve
++    // the endpoint for the rest of that client's connection in that case.
++    auto remember = [this](wl_client *client) {
++        if (!d->preexistingClients.contains(client)) {
++            d->preexistingClients.insert(client);
++            connect(display()->getConnection(client), &ClientConnection::disconnected, this, [this, client] {
++                d->preexistingClients.remove(client);
++            });
++        }
++    };
++    for (auto *resource : d->resourceMap()) {
++        remember(resource->client());
++    }
++    for (auto *resource : KeyboardInterfacePrivate::get(keyboard())->resourceMap()) {
++        remember(resource->client());
++    }
++    for (auto *resource : PointerInterfacePrivate::get(pointer())->resourceMap()) {
++        remember(resource->client());
++    }
++    d->routeBindings = true;
++}
++
++SeatInterface *SeatInterfacePrivate::bindingSeat(wl_client *client)
++{
++    if (!routeBindings || preexistingClients.contains(client)) {
++        return q;
++    }
++    ClientConnection *connection = display->getConnection(client);
++    if (auto binding = bindings.value(connection)) {
++        return binding;
++    }
++    auto *binding = new SeatInterface(display, name, q, connection);
++    bindings.insert(connection, binding);
++    QObject::connect(connection, &ClientConnection::disconnected, q, [this, connection, binding] {
++        if (binding->d->windowInputClaimed) {
++            binding->releaseWindowInput();
++        }
++        firstHumanSerial.remove(connection->client());
++        bindings.remove(connection);
++        binding->deleteLater();
++    });
++    return binding;
++}
++
++SeatInterface *SeatInterfacePrivate::currentInputContext() const
++{
++    return physical && !windowInputClaimed ? physical : q;
++}
++
++SeatInterface *SeatInterfacePrivate::endpointFor(ClientConnection *client) const
++{
++    if (physical) {
++        return windowInputClaimed && client == bindingClient ? q : nullptr;
++    }
++    auto *binding = bindings.value(client);
++    return binding && binding->d->windowInputClaimed ? nullptr : (binding ? binding : q);
++}
++
++void SeatInterfacePrivate::takeOver(SurfaceInterface *surface)
++{
++    if (surface) {
++        if (auto *view = bindings.value(surface->client()); view && view->d->windowInputClaimed) {
++            view->releaseWindowInput();
++        }
++    }
++}
++
++SeatInterface *SeatInterface::claimWindowInput(SurfaceInterface *surface)
++{
++    if (d->physical || !surface || !surface->isMapped() || isDrag() || isTouchSequence()) {
++        return nullptr;
++    }
++    auto *client = surface->client();
++    if (!focusedKeyboardSurface() || focusedKeyboardSurface()->client() == client ||
++        (focusedPointerSurface() && focusedPointerSurface()->client() == client)) {
++        return nullptr;
++    }
++    auto *view = d->bindings.value(client);
++    // A keyboard-only seat can still authorize capture. Each pointer operation
++    // checks for a bound pointer on this same view at dispatch time.
++    if (!view || view->d->windowInputClaimed || !KeyboardInterfacePrivate::get(view->keyboard())->resourceMap().contains(client->client())) {
++        return nullptr;
++    }
++    // Restrict the trial to ordinary native applications. A client already
++    // holding desktop-wide control cannot be confined by a window grant.
++    bool privileged = false;
++    wl_client_for_each_resource(client->client(), [](wl_resource *resource, void *data) {
++        const QByteArray iface(wl_resource_get_class(resource));
++        if (iface == "zwlr_data_control_manager_v1" || iface == "zwlr_data_control_device_v1" ||
++            iface == "org_kde_kwin_fake_input" || iface == "org_kde_plasma_window_management") {
++            *static_cast<bool *>(data) = true;
++            return WL_ITERATOR_STOP;
++        }
++        return WL_ITERATOR_CONTINUE;
++    }, &privileged);
++    if (privileged) {
++        return nullptr;
++    }
++    view->d->windowInputClaimed = true;
++    view->d->claimedSurface = surface;
++    windowInputClients.insert(client->client());
++    for (auto *device : d->dataDevicesForSurface(surface)) {
++        device->sendSelection(nullptr);
++    }
++    for (auto *device : std::as_const(d->primarySelectionDevices)) {
++        if (device->client() == client->client()) {
++            device->sendSelection(nullptr);
++        }
++    }
++    return view;
++}
++
++void SeatInterface::releaseWindowInput()
++{
++    if (!d->physical) {
++        // Compatibility with the original single-grant caller and teardown.
++        const auto endpoints = d->bindings.values();
++        for (auto *view : endpoints) view->releaseWindowInput();
++        return;
++    }
++    if (!d->windowInputClaimed) return;
++    auto *physical = d->physical;
++    setFocusedKeyboardSurface(nullptr);
++    notifyPointerLeave();
++    auto *client = d->bindingClient->client();
++    windowInputClients.remove(client);
++    firstHumanSerial.insert(client, display()->nextSerial());
++    d->claimedSurface = nullptr;
++    d->windowInputClaimed = false;
++    const auto *hardware = KeyboardInterfacePrivate::get(physical->keyboard());
++    keyboard()->setKeymap(hardware->keymap);
++    keyboard()->setRepeatInfo(hardware->keyRepeat.charactersPerSecond, hardware->keyRepeat.delay);
++    Q_EMIT windowInputEnded();
++    Q_EMIT physical->windowInputEnded();
++}
++
++// The exported entry point lets a matching plugin require per-view release
++// without changing the ABI of the installed SeatInterface class.
++KWIN_EXPORT void releaseWindowInputView(SeatInterface *view)
++{
++    if (view && SeatInterfacePrivate::get(view)->physical) view->releaseWindowInput();
++}
++
+ SeatInterface::~SeatInterface()
+ {
+-    if (d->display) {
++    if (d->display && !d->physical) {
+         DisplayPrivate *displayPrivate = DisplayPrivate::get(d->display);
+         displayPrivate->seats.removeOne(this);
+     }
+@@ -546,6 +721,10 @@
+ 
+ void SeatInterface::notifyPointerEnter(SurfaceInterface *surface, const QPointF &position, const QMatrix4x4 &transformation)
+ {
++    if (d->physical && surface && surface != d->claimedSurface) {
++        return;
++    }
++    d->takeOver(surface);
+     if (!d->pointer) {
+         return;
+     }
+@@ -898,6 +1077,10 @@
+ 
+ void SeatInterface::setFocusedKeyboardSurface(SurfaceInterface *surface, const QList<quint32> &keys)
+ {
++    if (d->physical && surface && surface != d->claimedSurface) {
++        return;
++    }
++    d->takeOver(surface);
+     if (!d->keyboard) {
+         return;
+     }
+@@ -1034,6 +1217,7 @@
+ 
+ TouchPoint *SeatInterface::notifyTouchDown(SurfaceInterface *surface, const QPointF &surfacePosition, qint32 id, const QPointF &globalPosition)
+ {
++    d->takeOver(surface);
+     Q_ASSERT(!d->globalTouch.ids.contains(id));
+     if (!d->touch || !surface) {
+         return {};
+--- a/src/wayland/seat.h
++++ b/src/wayland/seat.h
+@@ -6,6 +6,8 @@
+ */
+ #pragma once
+ 
++#define KWIN_HAS_WINDOW_INPUT_ROUTING 1
++
+ #include "core/inputdevice.h"
+ 
+ #include <QMatrix4x4>
+@@ -624,7 +626,15 @@
+ 
+     static SeatInterface *get(wl_resource *native);
+ 
++    // Called by the trusted private compositor controller before applications bind.
++    void enableWindowInputRouting();
++    SeatInterface *claimWindowInput(SurfaceInterface *surface);
++    void releaseWindowInput();
++    static bool windowInputOwnsClient(wl_client *client);
++    static bool rejectsWindowInputSerial(wl_client *client, quint32 serial);
++
+ Q_SIGNALS:
++    void windowInputEnded();
+     void hasPointerChanged(bool);
+     void hasKeyboardChanged(bool);
+     void hasTouchChanged(bool);
+@@ -676,6 +686,7 @@
+     void focusedKeyboardSurfaceAboutToChange(SurfaceInterface *nextSurface);
+ 
+ private:
++    SeatInterface(Display *display, const QString &name, SeatInterface *physical, ClientConnection *client);
+     std::unique_ptr<SeatInterfacePrivate> d;
+     friend class SeatInterfacePrivate;
+     friend class TouchPoint;
+--- a/src/wayland/seat_p.h
++++ b/src/wayland/seat_p.h
+@@ -36,7 +36,20 @@
+ public:
+     // exported for unit tests
+     KWIN_EXPORT static SeatInterfacePrivate *get(SeatInterface *seat);
+-    SeatInterfacePrivate(SeatInterface *q, Display *display, const QString &name);
++    SeatInterfacePrivate(SeatInterface *q, Display *display, const QString &name, bool advertise);
++
++    SeatInterface *bindingSeat(wl_client *client);
++    // Returns the protocol endpoint which may receive events from this context.
++    SeatInterface *endpointFor(ClientConnection *client) const;
++    SeatInterface *currentInputContext() const;
++    void takeOver(SurfaceInterface *surface);
++    bool routeBindings = false;
++    SeatInterface *physical = nullptr;
++    ClientConnection *bindingClient = nullptr;
++    QHash<ClientConnection *, SeatInterface *> bindings;
++    QSet<wl_client *> preexistingClients;
++    bool windowInputClaimed = false;
++    QPointer<SurfaceInterface> claimedSurface;
+ 
+     void sendCapabilities();
+     QList<DataDeviceInterface *> dataDevicesForSurface(SurfaceInterface *surface) const;
+--- a/src/wayland/xdgactivation_v1.cpp
++++ b/src/wayland/xdgactivation_v1.cpp
+@@ -63,6 +63,11 @@
+ 
+ void XdgActivationTokenV1Interface::xdg_activation_token_v1_commit(Resource *resource)
+ {
++    if (SeatInterface::rejectsWindowInputSerial(resource->client(), m_serial)) {
++        m_committed = true;
++        send_done(resource->handle, QString());
++        return;
++    }
+     QString token;
+     if (m_creator) {
+         token = m_creator(m_client, m_surface, m_serial, SeatInterface::get(m_seat), m_appId);
+@@ -113,6 +118,9 @@
+ 
+ void XdgActivationV1InterfacePrivate::xdg_activation_v1_activate(Resource *resource, const QString &token, struct ::wl_resource *surface)
+ {
++    if (SeatInterface::windowInputOwnsClient(resource->client())) {
++        return;
++    }
+     Q_EMIT q->activateRequested(SurfaceInterface::get(surface), token);
+ }
+ 
+--- a/src/wayland/xdgshell.cpp
++++ b/src/wayland/xdgshell.cpp
+@@ -434,6 +434,9 @@
+ 
+ void XdgToplevelInterfacePrivate::xdg_toplevel_show_window_menu(Resource *resource, ::wl_resource *seatResource, uint32_t serial, int32_t x, int32_t y)
+ {
++    if (SeatInterface::rejectsWindowInputSerial(resource->client(), serial)) {
++        return;
++    }
+     auto xdgSurfacePrivate = XdgSurfaceInterfacePrivate::get(xdgSurface);
+ 
+     if (!xdgSurfacePrivate->isConfigured) {
+@@ -447,6 +450,9 @@
+ 
+ void XdgToplevelInterfacePrivate::xdg_toplevel_move(Resource *resource, ::wl_resource *seatResource, uint32_t serial)
+ {
++    if (SeatInterface::rejectsWindowInputSerial(resource->client(), serial)) {
++        return;
++    }
+     auto xdgSurfacePrivate = XdgSurfaceInterfacePrivate::get(xdgSurface);
+ 
+     if (!xdgSurfacePrivate->isConfigured) {
+@@ -460,6 +466,9 @@
+ 
+ void XdgToplevelInterfacePrivate::xdg_toplevel_resize(Resource *resource, ::wl_resource *seatResource, uint32_t serial, uint32_t xdgEdges)
+ {
++    if (SeatInterface::rejectsWindowInputSerial(resource->client(), serial)) {
++        return;
++    }
+     auto xdgSurfacePrivate = XdgSurfaceInterfacePrivate::get(xdgSurface);
+ 
+     if (!xdgSurfacePrivate->isConfigured) {
+@@ -765,6 +774,9 @@
+ 
+ void XdgPopupInterfacePrivate::xdg_popup_grab(Resource *resource, ::wl_resource *seatHandle, uint32_t serial)
+ {
++    if (SeatInterface::rejectsWindowInputSerial(resource->client(), serial)) {
++        return;
++    }
+     if (xdgSurface->surface()->buffer()) {
+         wl_resource_post_error(resource->handle, error_invalid_grab, "xdg_surface is already mapped");
+         return;

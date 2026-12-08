@@ -286,3 +286,21 @@ def test_open_never_passes_code_loading_variables_or_the_agents_path():
     assert "/home/u/.local/share/flatpak/exports/bin" in clean["PATH"]
     assert set(clean) == {"HOME", "PATH", "DISPLAY", "LANG", "XDG_RUNTIME_DIR", "CLAUDECODE"}
     assert env["PATH"] == "/tmp/evil:/usr/bin"  # input not mutated
+
+
+def test_sanitizing_keeps_the_bundled_agent_desktop_for_the_window_session():
+    # The installed linux-window sets DESKTOP_CONTROL_AGENT_DESKTOP to the bundled binary; open's
+    # chooser and session process need it (the launched app never gets it: launch_context unsets it).
+    import os
+
+    saved = dict(os.environ)
+    try:
+        os.environ.update({"DESKTOP_CONTROL_AGENT_DESKTOP": "/opt/kit/agent-desktop", "LD_PRELOAD": "/tmp/x.so",
+                           "LINUX_WINDOW_SESSION": "a" * 16})
+        app_launcher.use_sanitized_environment()
+        assert os.environ["DESKTOP_CONTROL_AGENT_DESKTOP"] == "/opt/kit/agent-desktop"
+        assert "LD_PRELOAD" not in os.environ and "LINUX_WINDOW_SESSION" not in os.environ
+        assert "DESKTOP_CONTROL_AGENT_DESKTOP" not in app_launcher.sanitized_environment(os.environ)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)

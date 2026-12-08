@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 Moses Mrima
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# In-tree build glue for the window-control plugin. Draft: it has not been
+# compiled inside the KWin tree yet (the out-of-tree build is
+# native/kwin-window-control/CMakeLists.txt in linux-native-computer-use).
+
+kcoreaddons_add_plugin(windowcontrol INSTALL_NAMESPACE "kwin/plugins")
+
+find_program(WAYLAND_SCANNER_EXECUTABLE wayland-scanner REQUIRED)
+set(GTK_SHELL_XML "${CMAKE_CURRENT_SOURCE_DIR}/protocol/gtk-shell.xml")
+add_custom_command(OUTPUT gtk-shell-server.h gtk-shell-protocol.c
+    COMMAND "${WAYLAND_SCANNER_EXECUTABLE}" server-header "${GTK_SHELL_XML}" gtk-shell-server.h
+    COMMAND "${WAYLAND_SCANNER_EXECUTABLE}" private-code "${GTK_SHELL_XML}" gtk-shell-protocol.c
+    DEPENDS "${GTK_SHELL_XML}" VERBATIM)
+
+target_sources(windowcontrol PRIVATE
+    control.cpp
+    capture.cpp
+    gtkmetadata.cpp
+    unicodeinput.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/gtk-shell-server.h
+    ${CMAKE_CURRENT_BINARY_DIR}/gtk-shell-protocol.c
+)
+target_include_directories(windowcontrol PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+# gtk_shell1 resources belong to the display and outlive a plugin unload.
+target_link_options(windowcontrol PRIVATE -Wl,-z,nodelete)
+target_link_libraries(windowcontrol PRIVATE kwin Qt::Widgets Qt::DBus XKB::XKB epoxy::epoxy)

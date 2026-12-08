@@ -1,0 +1,60 @@
+From 8f708035348c99eb4e4392c9a5e0298c6678b1cd Mon Sep 17 00:00:00 2001
+From: Moses Mrima <49630607+mosesmrima@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 12:00:00 +0000
+Subject: [PATCH 1/6] wayland: Allow a SeatInterface without a wl_seat global
+
+Add an 'advertise' flag to SeatInterfacePrivate. The existing public
+constructor keeps advertising the global; a following commit uses
+unadvertised seats as per-client endpoints that no client can bind
+through the registry.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/wayland/seat.cpp | 9 ++++++---
+ src/wayland/seat_p.h | 2 +-
+ 2 files changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/src/wayland/seat.cpp b/src/wayland/seat.cpp
+index 39a84cafb1..3c34ba9413 100644
+--- a/src/wayland/seat.cpp
++++ b/src/wayland/seat.cpp
+@@ -46,12 +46,15 @@ SeatInterfacePrivate *SeatInterfacePrivate::get(SeatInterface *seat)
+     return seat->d.get();
+ }
+ 
+-SeatInterfacePrivate::SeatInterfacePrivate(SeatInterface *q, Display *display, const QString &name)
+-    : QtWaylandServer::wl_seat(*display, s_version)
++SeatInterfacePrivate::SeatInterfacePrivate(SeatInterface *q, Display *display, const QString &name, bool advertise)
++    : QtWaylandServer::wl_seat()
+     , q(q)
+     , display(display)
+     , name(name)
+ {
++    if (advertise) {
++        init(*display, s_version);
++    }
+     textInputV1 = new TextInputV1Interface(q);
+     textInputV2 = new TextInputV2Interface(q);
+     textInputV3 = new TextInputV3Interface(q);
+@@ -93,7 +96,7 @@ void SeatInterfacePrivate::seat_release(Resource *resource)
+ 
+ SeatInterface::SeatInterface(Display *display, const QString &name, QObject *parent)
+     : QObject(parent)
+-    , d(new SeatInterfacePrivate(this, display, name))
++    , d(new SeatInterfacePrivate(this, display, name, true))
+ {
+     DisplayPrivate *displayPrivate = DisplayPrivate::get(d->display);
+     displayPrivate->seats.append(this);
+diff --git a/src/wayland/seat_p.h b/src/wayland/seat_p.h
+index 0a0c15ea2f..16ee7e5da2 100644
+--- a/src/wayland/seat_p.h
++++ b/src/wayland/seat_p.h
+@@ -36,7 +36,7 @@ class SeatInterfacePrivate : public QtWaylandServer::wl_seat
+ public:
+     // exported for unit tests
+     KWIN_EXPORT static SeatInterfacePrivate *get(SeatInterface *seat);
+-    SeatInterfacePrivate(SeatInterface *q, Display *display, const QString &name);
++    SeatInterfacePrivate(SeatInterface *q, Display *display, const QString &name, bool advertise);
+ 
+     void sendCapabilities();
+     QList<DataDeviceInterface *> dataDevicesForSurface(SurfaceInterface *surface) const;

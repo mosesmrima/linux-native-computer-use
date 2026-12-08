@@ -47,16 +47,19 @@ Stop access any time with `linux-window release`, `codex-window stop`, the notif
 | Visual (Qt) | `codex-window --visual --prompt …` | Qt 6 Widgets app started with `codex-window launch` | Window image, clicks and text |
 | Monitor | `python3 -m desktop_control codex-window --monitor ask …` | XDG portal consent | See a whole monitor and send input to it |
 
+On GNOME Wayland every agent command works, with two kinds of exception. `key` reaches only the focused window (and needs the default agent-desktop adapter). Popup openers that would need the pointer are refused with a reason. See [linux-window on Wayland](docs/wayland.md) for the full matrix.
+
 ## Requirements
 
-- Linux x86-64. Prebuilt compositor packages and the nested preview target **Debian 13 (trixie) amd64**; agent commands and accessibility turns run on other GNOME/KDE desktops with system Python 3.11+, PyGObject, GTK 4 and AT-SPI.
+- Linux x86-64 or arm64 (aarch64) for agent commands and accessibility turns, on GNOME/KDE desktops with system Python 3.11+, PyGObject, GTK 4 and AT-SPI. On arm64, `setup` downloads the upstream agent-desktop 1.4.0 aarch64 archive and verifies its pinned SHA-256.
+- Compositor mode is optional. Its patched packages are not in the npm package: `linux-native-computer-use compositor list|download|install` fetches them from this repository's `compositor-vN` GitHub Releases and verifies each file against the SHA-256 pinned in the npm package. The qualified builds and the nested preview target **Debian 13 (trixie) amd64**.
 - `sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-atspi-2.0 gir1.2-gdkpixbuf-2.0`
 - For Codex turns: the Codex desktop app or CLI, signed in.
 
 ## Commands
 
 ```text
-linux-native-computer-use setup | skills install [--codex-rule] [--claude-permission] | doctor | uninstall | verify | kit-path | preview | run | codex
+linux-native-computer-use setup | skills install [--codex-rule] [--claude-permission] | doctor | uninstall | verify | kit-path | compositor list|download|install | preview | run | codex
 linux-window select [--pid PID | --app APP] [--no-verify] | open APP_ID | apps | grants [--revoke APP]
 linux-window observe | press | set-text | click | toggle | check | uncheck | select-option | expand | collapse
 linux-window scroll | set-value | clear | key COMBO | wait | screenshot | status | sessions | release
@@ -72,6 +75,7 @@ Every command has `--help`.
 - [npm kit guide](integrations/npm/README.md) · [Compositor login setup](docs/compositor-login.md) · [Compositor trial report](docs/compositor-trial.md)
 - [Release qualification](docs/release-qualification.md) · [Verification results](docs/verification.md) · [Platform parity](docs/platform-parity.md) · [Comparison with Vercel agent-desktop](docs/comparison.md)
 - [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Publishing](docs/publishing.md)
+- [Upstream proposals for stock GNOME and KDE](docs/upstream/README.md): portal design, draft merge requests and our compositor changes as reviewable patch series
 
 ## How it compares
 
@@ -88,7 +92,7 @@ Every command has `--help`.
 
 # Detailed guide
 
-The Debian experimental2 build supports two independent agents and foreground typing on patched GNOME and KDE. Updated recordings, supported inputs, installation results and known limits are in the [release qualification](docs/release-qualification.md). On the matching GNOME build, `linux-native-computer-use preview` opens a second desktop; see the [npm package guide](integrations/npm/README.md) for starting Codex there. Maintainers can rebuild the npm tarball from the verified offline kit with `integrations/package-npm`.
+The Debian experimental2 build supports two independent agents and foreground typing on patched GNOME and KDE. Updated recordings, supported inputs, installation results and known limits are in the [release qualification](docs/release-qualification.md). On the matching GNOME build, `linux-native-computer-use preview` opens a second desktop; see the [npm package guide](integrations/npm/README.md) for starting Codex there. Maintainers can rebuild the npm tarball from the verified offline kit with `integrations/package-npm`; compositor release assets are built with `integrations/release/compositor-release` (see [publishing](docs/publishing.md)).
 
 ## Compositor trials for already-open windows
 

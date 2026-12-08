@@ -1,23 +1,23 @@
 #!/bin/sh
-# Assemble the offline, version-matched Debian candidate from pinned build inputs.
+# Assemble the npm kit from the checkout and the pinned agent-desktop archive.
+# Compositor packages and their sources are GitHub Release assets (see compositor-release).
 set -eu
-test "$#" = 2 || { echo "Usage: package-release /path/to/debian-source-archives /path/to/vercel-1.4.0-linux-amd64.tar.gz" >&2; exit 2; }
+test "$#" = 1 || { echo "Usage: package-release /path/to/agent-desktop-v1.4.0-x86_64-unknown-linux-gnu.tar.gz" >&2; exit 2; }
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-source_dir=$(realpath "$1")
-vercel=$(realpath "$2")
-name=native-wayland-debian13-amd64-experimental2
+vercel=$(realpath "$1")
+name=linux-native-computer-use-kit
 output="$root/dist/$name.tar.gz"
-(cd "$source_dir" && sha256sum --check --quiet "$root/integrations/release/debian-sources.sha256")
-(cd "$root/dist" && sha256sum --check --quiet "$root/integrations/release/native-packages.sha256")
 expected=f602cc8c33374a99bdb03d9af3ebe1abc36b0216d18c6914cb780960139cf6f3
 test "$(sha256sum < "$vercel" | cut -d' ' -f1)" = "$expected" || { echo "Unexpected Vercel archive" >&2; exit 1; }
+mkdir -p "$root/dist"
 work=$(mktemp -d "$root/dist/.kit-XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 kit="$work/$name"
-mkdir -p "$kit/source" "$kit/vendor" "$kit/packages" "$kit/project/integrations" "$kit/project/docs" "$kit/project/desktop_control"
-cp "$root/integrations/release/install-host" "$root/integrations/release/README.md" "$kit/"
-while read -r _digest file; do cp "$source_dir/$file" "$kit/source/"; done < "$root/integrations/release/debian-sources.sha256"
-cp "$root"/dist/native-window-control-*_0.1~experimental2_amd64.deb "$kit/packages/"
+mkdir -p "$kit/vendor" "$kit/project/integrations" "$kit/project/docs" "$kit/project/desktop_control"
+cp "$root/integrations/release/install-host" "$root/integrations/release/README.md" \
+    "$root/integrations/release/compositor-manifest.json" "$kit/"
+python3 -c 'import json, sys; sys.path.insert(0, sys.argv[1]); from desktop_control.compositor_assets import load_manifest; load_manifest(sys.argv[2])' \
+    "$root" "$kit/compositor-manifest.json"
 cp "$vercel" "$kit/vendor/agent-desktop-v1.4.0-x86_64-unknown-linux-gnu.tar.gz"
 cp "$root"/desktop_control/*.py "$kit/project/desktop_control/"
 cp "$root/Makefile" "$root/LICENSE" "$root/THIRD_PARTY.md" "$kit/project/"
@@ -25,6 +25,10 @@ for file in codex-window sky-window install-window launch-codex-wayland nested-g
     cp "$root/integrations/$file" "$kit/project/integrations/"
 done
 cp -R "$root/integrations/codex-marketplace" "$root/integrations/licenses" "$kit/project/integrations/"
+mkdir -p "$kit/project/integrations/release"
+# package-compositor reads its recipes; doctor and the session helper read the build manifest.
+cp "$root/integrations/release/compositor_recipes.py" "$root/integrations/release/compositor-builds.json" \
+    "$root/integrations/release/compositor-manifest.json" "$kit/project/integrations/release/"
 cp -R "$root/skills" "$kit/project/"
 for file in compositor-login compositor-trial release-qualification; do
     cp "$root/docs/$file.md" "$kit/project/docs/"

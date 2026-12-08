@@ -1,6 +1,6 @@
 {
   "name": "linux-native-computer-use",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Let coding agents (Claude Code, Codex, Gemini CLI, Cursor, Copilot ...) operate one Linux window you choose, in the background, with native consent and revocation.",
   "keywords": [
     "computer-use",
@@ -23,7 +23,8 @@
     "linux"
   ],
   "cpu": [
-    "x64"
+    "x64",
+    "arm64"
   ],
   "bin": {
     "linux-native-computer-use": "bin/linux-native-computer-use"

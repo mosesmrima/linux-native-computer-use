@@ -1,0 +1,121 @@
+{
+  "upstream": {"repository": "https://invent.kde.org/plasma/kwin.git", "tag": "v6.3.6"},
+  "patch": "native/kwin-window-control/kwin-6.3.6.patch",
+  "commits": [
+    {
+      "subject": "wayland: Allow a SeatInterface without a wl_seat global",
+      "body": [
+        "Add an 'advertise' flag to SeatInterfacePrivate. The existing public",
+        "constructor keeps advertising the global; a following commit uses",
+        "unadvertised seats as per-client endpoints that no client can bind",
+        "through the registry."
+      ],
+      "files": {
+        "src/wayland/seat.cpp": [[50, 51], [56, 58], [100, 100]],
+        "src/wayland/seat_p.h": [[39, 39]]
+      }
+    },
+    {
+      "subject": "wayland: Give each client connection its own seat endpoint",
+      "body": [
+        "SeatInterface::enableWindowInputRouting() makes wl_seat.get_pointer",
+        "and get_keyboard requests from every client that connects afterwards",
+        "bind to a per-connection SeatInterface (an unadvertised child of the",
+        "physical seat). Clients that had already bound devices keep the old",
+        "path for the rest of their connection.",
+        "",
+        "While nothing claims an endpoint it simply forwards: bindings,",
+        "cursor requests, keymap and repeat-info updates go to the physical",
+        "seat, and keyboardsForClient()/pointersForClient() resolve to the",
+        "endpoint that owns the client's resources. Resource IDs never change",
+        "and clients still see exactly one wl_seat in the registry.",
+        "",
+        "Nothing calls enableWindowInputRouting() by default, so the input",
+        "path is unchanged unless a compositor component opts in."
+      ],
+      "files": {
+        "src/wayland/seat.cpp": [[9, 9], [77, 77], [83, 83], [106, 114], [129, 167], [172, 191], [279, 279]],
+        "src/wayland/seat_p.h": [[40, 44], [46, 51]],
+        "src/wayland/seat.h": [[8, 9], [629, 630], [635, 635], [689, 689]],
+        "src/wayland/keyboard.cpp": "all",
+        "src/wayland/pointer.cpp": "all"
+      }
+    },
+    {
+      "subject": "wayland: Let a trusted controller claim one client's endpoint for a window",
+      "body": [
+        "SeatInterface::claimWindowInput(surface) detaches the per-connection",
+        "endpoint of the surface's client from the physical seat so that a",
+        "trusted compositor component can deliver keyboard and pointer events",
+        "to that one surface while the user keeps typing elsewhere. The claim",
+        "is refused when:",
+        "",
+        " - the surface is unmapped, a drag or touch sequence is active, or",
+        "   the physical keyboard or pointer focus is on that client;",
+        " - the client has no keyboard bound through its endpoint;",
+        " - the client holds desktop-wide privileges (wlr data control, fake",
+        "   input or Plasma window management), which a window-scoped grant",
+        "   could not contain.",
+        "",
+        "While claimed, the endpoint only accepts focus for the claimed",
+        "surface, the client's current selection offers are withdrawn, and",
+        "the endpoint keeps its own keymap and repeat settings.",
+        "releaseWindowInput() restores the hardware keymap and repeat info,",
+        "clears focus and emits windowInputEnded(). Disconnecting the client",
+        "also releases the claim.",
+        "",
+        "releaseWindowInputView() is exported only so an out-of-tree plugin",
+        "could release a single endpoint without an ABI change; an in-tree",
+        "version would drop it."
+      ],
+      "files": {
+        "src/wayland/seat.cpp": [[115, 128], [168, 171], [201, 276], [710, 712], [1065, 1067]],
+        "src/wayland/seat_p.h": [[52, 52]],
+        "src/wayland/seat.h": [[631, 634], [637, 637]]
+      }
+    },
+    {
+      "subject": "wayland: Release a window claim when the user interacts with its client",
+      "body": [
+        "The human always wins. Before the physical seat gives pointer focus,",
+        "keyboard focus or a touch point to a surface whose client is",
+        "claimed, release that claim. The human event is then delivered",
+        "through the normal path exactly once, and a new claim needs a fresh",
+        "user selection."
+      ],
+      "files": {
+        "src/wayland/seat.cpp": [[192, 200], [713, 713], [1068, 1068], [1205, 1205]],
+        "src/wayland/seat_p.h": [[45, 45]]
+      }
+    },
+    {
+      "subject": "wayland: Withhold selections, activation and serial-based requests from claimed clients",
+      "body": [
+        "Events injected through a claim must not unlock desktop-wide",
+        "actions. While a client is claimed:",
+        "",
+        " - wl_data_offer, primary-selection and wlr data-control receive",
+        "   requests close the fd instead of transferring the user's data,",
+        "   and data-control set_selection requests are ignored;",
+        " - xdg_activation_v1.activate is ignored and new activation tokens",
+        "   are returned empty;",
+        " - wl_data_device/primary-selection set_selection, xdg_toplevel",
+        "   move, resize and show_window_menu, and xdg_popup.grab are refused.",
+        "",
+        "After the claim ends, serials issued before the release are still",
+        "refused for these requests, so an agent-generated serial cannot be",
+        "replayed once the client is back on the physical seat."
+      ],
+      "files": {
+        "src/wayland/datacontroldevice_v1.cpp": "all",
+        "src/wayland/datacontroloffer_v1.cpp": "all",
+        "src/wayland/datadevice.cpp": "all",
+        "src/wayland/dataoffer.cpp": "all",
+        "src/wayland/primaryselectiondevice_v1.cpp": "all",
+        "src/wayland/primaryselectionoffer_v1.cpp": "all",
+        "src/wayland/xdgactivation_v1.cpp": "all",
+        "src/wayland/xdgshell.cpp": "all"
+      }
+    }
+  ]
+}
