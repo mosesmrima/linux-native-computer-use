@@ -28,7 +28,7 @@ Codex runs shell commands in a sandbox that blocks every Unix socket, including 
 linux-native-computer-use skills install --codex-rule
 ```
 
-This writes `~/.codex/rules/linux-window.rules`, an exec-policy `prefix_rule` that allows only the window subcommands (`select`, `observe`, `press`, `set-text`, the element actions `click`, `toggle`, `check`, `uncheck`, `select-option`, `expand`, `collapse`, `scroll`, `set-value`, `clear`, plus `key`, `wait`, `screenshot`, `status`, `release`, `sessions`, `grants`) of `linux-window` or `~/.local/bin/linux-window`. The `linux-window` name cannot launch programs or start Codex turns. The window chooser still asks you every time, unless you turned on **Remember this app** for that app. Remove it with `skills uninstall --codex-rule`. Without the rule, Codex in on-request approval mode can still ask you to approve each unsandboxed `linux-window` call. Other harnesses with optional sandboxes, such as Claude Code's sandbox mode, need the same exception.
+This writes `~/.codex/rules/linux-window.rules`, an exec-policy `prefix_rule` that allows only the window subcommands (`select`, `observe`, `press`, `set-text`, the element actions `click`, `toggle`, `check`, `uncheck`, `select-option`, `expand`, `collapse`, `scroll`, `set-value`, `clear`, plus `key`, `wait`, `screenshot`, `status`, `release`, `sessions`, `grants`, `apps`, `open`) of `linux-window` or `~/.local/bin/linux-window`. The `linux-window` name cannot run commands or start Codex turns; it can start an installed desktop app only through `open`, after you click Allow (see Opening apps). The window chooser still asks you every time, unless you turned on **Remember this app** for that app. Remove it with `skills uninstall --codex-rule`. Without the rule, Codex in on-request approval mode can still ask you to approve each unsandboxed `linux-window` call. Other harnesses with optional sandboxes, such as Claude Code's sandbox mode, need the same exception.
 
 ### Install through a harness's plugin system instead
 
@@ -75,6 +75,10 @@ Sessions belong to your user account, not to one agent: any program running as y
 ## Remembered apps
 
 Turn on **Remember this app** in the chooser to let agents run `linux-window select --app APP` (or `select --pid PID`) for that application later without the chooser, as long as exactly one of its windows is open. You still get the notification with Stop, and every other limit below still applies. The app is identified by its executable (`/proc/PID/exe`, plus the script or bundle file for shared runtimes such as python3, GJS and Electron), never by window title; every app running that same file shares the record. If `grants.json` is unreadable the switch is hidden and the chooser works as before. Records live in `~/.config/native-linux-computer-use/grants.json` (mode 0600) and expire after 30 days; set `"settings": {"remember_days": N}` there (1–365) to change that. `linux-window grants` lists them and `linux-window grants --revoke APP` removes one; there is no command to add one. Agents that can write to your home directory outside a sandbox can also edit this file, just as they could already drive your desktop directly.
+
+### Opening apps
+
+`linux-window` never runs a command the agent names. `linux-window apps` lists installed desktop apps (hidden, no-display and terminal apps and terminal emulators are left out). `linux-window open APP_ID` shows a dialog, "Claude Code wants to open Calculator. Allow?", with the app ID, the command it runs and the .desktop file it comes from. Check those: an app name comes from a file any program running as you could have written. Deny is the default, and closing it or waiting 60 seconds also refuses. Only after you click **Allow** does the app start, with no files or arguments, and the chooser then offers only that app's windows. You still pick the window.
 
 ## Ending access
 

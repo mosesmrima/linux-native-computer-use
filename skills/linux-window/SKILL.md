@@ -13,7 +13,7 @@ The `linux-window` command (installed by `linux-native-computer-use setup`) give
    ```sh
    linux-window select            # add --pid PID to offer only one app's windows
    ```
-   It blocks until the user picks a window (or cancels) and prints JSON with `session_id`, `title` and `application`. Never try to choose for the user. If you need an app that is not running, start it first (for example `gnome-calculator &`), wait a moment, then select.
+   It blocks until the user picks a window (or cancels) and prints JSON with `session_id`, `title` and `application`. Never try to choose for the user. If you need an app that is not running, open it with `linux-window open` (below).
 
 2. **Observe.** Read the controls and text:
    ```sh
@@ -78,6 +78,15 @@ The chooser has a **Remember this app** switch that only the user can turn on. F
 linux-window select --app gnome-calculator   # a name from `linux-window grants`; --pid PID works too
 ```
 This skips the chooser only when exactly one window of that app is open; otherwise the chooser opens as usual. The user still gets the notification with Stop, and idle timeout and release still apply. The JSON says `"chooser": false` and `remembered_app` when it was skipped. `linux-window grants` lists remembered apps (with expiry); `linux-window grants --revoke APP` forgets one. You cannot add one: ask the user to turn on the switch in the chooser.
+
+## Opening an app
+
+```sh
+linux-window apps                               # JSON {"apps": [{"id", "name"}]} of installed apps
+linux-window open org.gnome.Calculator.desktop  # takes the same options as select
+```
+
+`open` takes only an `id` from `apps` (no paths, files, URLs or arguments; terminals are never offered). Never create or edit `.desktop` files to make an app openable. Tell the user first: a dialog asks them to allow it (Deny, closing or 60 s without an answer refuses), the app starts with no files, and the chooser then offers only that app's windows. It prints the `select` JSON plus `opened` (`id`, `name`, `pid`). If the user declines, do not retry unasked.
 
 ## Rules
 

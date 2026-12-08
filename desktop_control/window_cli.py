@@ -16,8 +16,9 @@ from .window_session import DEFAULT_IDLE_MINUTES, ENV_SESSION, SessionError, act
 
 # Commands that act on an approved window come from the operation registry (window_ops.py).
 SESSION_COMMANDS = ("select", "status", "release", "sessions", "grants")
+APP_COMMANDS = ("apps", "open")  # app_launcher.py: open launches only after the operator allows it.
 COMMANDS = ("select", *(operation.command for operation in load_operations().values()), "status", "release", "sessions",
-            "grants")
+            "grants", *APP_COMMANDS)
 APP_NAME_LIMIT = 512
 _PYTHON_TYPES = {"str": str, "int": int, "float": float}
 WORKFLOW = f"""\
@@ -31,6 +32,7 @@ workflow:
   %(prog)s wait --surface dialog     bounded wait for a dialog/menu/popover or --text
   %(prog)s screenshot                PNG of the window; prints its path
   %(prog)s release                   end access
+  %(prog)s apps                      installed apps; %(prog)s open APP_ID asks the operator, then selects
 
 Revoke from any terminal with: codex-window stop [SESSION_ID]. Check this desktop: linux-native-computer-use doctor.
 Observe again after every change: handles are single-use. press/set-text report "effect";
@@ -54,13 +56,7 @@ def build_parser(prog: str) -> argparse.ArgumentParser:
     select.add_argument("--pid", type=int, help="only offer windows of this process")
     select.add_argument("--app", help="an app the operator chose to remember (see grants); skips the chooser "
                         "when exactly one of its windows is open")
-    select.add_argument("--idle-minutes", type=float, default=DEFAULT_IDLE_MINUTES,
-                        help=f"end access after this many idle minutes (default {DEFAULT_IDLE_MINUTES})")
-    select.add_argument("--accessibility", choices=("vercel", "atspi", "auto"), default="vercel",
-                        help="accessibility adapter (default: bundled Vercel agent-desktop)")
-    select.add_argument("--timeout", type=float, default=600, help="seconds to wait for the operator")
-    select.add_argument("--no-verify", dest="verify", action="store_false",
-                        help="skip the before/after effect check on actions (faster, no \"effect\" in results)")
+    _add_grant_options(select)
     for operation in load_operations().values():
         sub = add(operation.command, operation.help)
         if operation.epilog:
@@ -82,16 +78,38 @@ def build_parser(prog: str) -> argparse.ArgumentParser:
     add("sessions", "list active window sessions", session=False)
     grants = add("grants", "list apps the operator chose to remember; only the chooser can add one", session=False)
     grants.add_argument("--revoke", metavar="APP", help="forget a remembered app (narrows access)")
+    add("apps", "list installed desktop apps that open can start (id, name)", session=False)
+    opener = add("open", "ask the operator to allow starting an installed app, then choose its window",
+                 session=False)
+    opener.add_argument("app_id", metavar="APP_ID", help="an id from apps, e.g. org.gnome.Calculator.desktop")
+    _add_grant_options(opener)
     return parser
 
 
+def _add_grant_options(sub: argparse.ArgumentParser) -> None:
+    sub.add_argument("--idle-minutes", type=float, default=DEFAULT_IDLE_MINUTES,
+                     help=f"end access after this many idle minutes (default {DEFAULT_IDLE_MINUTES})")
+    sub.add_argument("--accessibility", choices=("vercel", "atspi", "auto"), default="vercel",
+                     help="accessibility adapter (default: bundled Vercel agent-desktop)")
+    sub.add_argument("--timeout", type=float, default=600, help="seconds to wait for the operator")
+    sub.add_argument("--no-verify", dest="verify", action="store_false",
+                     help="skip the before/after effect check on actions (faster, no \"effect\" in results)")
+
+
 def execute(args: argparse.Namespace, stdin=None) -> Any:
-    if args.command == "select":
+    if args.command in ("select", "open"):
         if args.idle_minutes <= 0 or args.timeout <= 0:
             raise SessionError("--idle-minutes and --timeout must be positive")
+    if args.command == "select":
         _check_app_name(args.app)
         return start(args.pid, accessibility=args.accessibility, idle_minutes=args.idle_minutes,
                      timeout=args.timeout, verify=args.verify, app=args.app)
+    if args.command in APP_COMMANDS:
+        from . import app_launcher
+        if args.command == "apps":
+            return {"apps": app_launcher.list_apps()}
+        return app_launcher.open_app(args.app_id, timeout=args.timeout, idle_minutes=args.idle_minutes,
+                                     accessibility=args.accessibility, verify=args.verify)
     if args.command == "sessions":
         return {"sessions": active_sessions()}
     if args.command == "grants":

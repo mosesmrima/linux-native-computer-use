@@ -42,3 +42,23 @@ def select_in_chooser(pid, identifying_text, *, remember=False):
             return
         time.sleep(0.04)
     raise RuntimeError("The operator picker did not expose a unique requested window")
+
+
+def allow_in_dialog(pid, label="Allow"):
+    """Act as the user in `linux-window open`'s confirmation dialog, once its button is enabled."""
+    dialog = application_for_pid(pid, timeout=10)
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        try:
+            dialog.clear_cache_single()
+            buttons = [node for node, _ in elements(dialog) if node.get_role() == Atspi.Role.PUSH_BUTTON
+                       and node.get_name() == label
+                       and node.get_state_set().contains(Atspi.StateType.SENSITIVE)]
+        except GLib.Error:
+            time.sleep(.1)
+            continue
+        if len(buttons) == 1:
+            activate_button_element(buttons[0])
+            return
+        time.sleep(0.1)
+    raise RuntimeError(f"The confirmation dialog did not expose an enabled {label!r} button")
