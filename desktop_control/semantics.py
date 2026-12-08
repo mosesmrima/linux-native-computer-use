@@ -15,9 +15,14 @@ import gi
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, Gio, GLib
 
+from .element_actions import native_actions, perform_native, public_actions, visible_text  # noqa: E402
+from .window_surfaces import app_surfaces, inline_popup_kind  # noqa: E402
+
 # Offer whole-field replacement only when the complete old value fits the observation.
 MAX_FIELD_CHARACTERS = 8192
 WINDOW_ROLES = {Atspi.Role.FRAME, Atspi.Role.WINDOW, Atspi.Role.DIALOG}
+MAIN_ELEMENTS = 192
+SURFACE_ELEMENTS = 96
 
 
 @dataclass(frozen=True)
@@ -72,8 +77,12 @@ def top_level_windows(app):
 @dataclass(frozen=True)
 class ObservedControl:
     ref: AccessibleRef
-    action: str
+    action: str  # "element" for generic handles; "button"/"editable" kept for older callers
     original_text: str | None = None
+    actions: frozenset = frozenset()
+
+    def allows(self, action):
+        return action == self.action or action in self.actions
 
 
 def protected_field(node):
@@ -117,6 +126,11 @@ def complete_field_text(node):
     return None
 
 
+def new_handle():
+    # A handle never starts with "-", so shells and argument parsers cannot read it as an option.
+    return "h" + secrets.token_urlsafe(16)
+
+
 class SemanticWindow:
     """Keep element handles bound to one exact accessible root and observation."""
 
@@ -126,6 +140,8 @@ class SemanticWindow:
         self.check_authority = check_authority
         self.observed = {}
         self.closed = False
+        self._root_paths = {window.path}
+        self._in_surface = False
         self._root()
 
     def _check_open(self):
@@ -154,37 +170,82 @@ class SemanticWindow:
         self.close()
         raise LookupError("The selected accessible window no longer exists")
 
+    def _roots(self):
+        """The approved window and its own open transient surfaces, as (root, surface kind or None)."""
+        main = self._root()
+        roots = [(main, None)] + [(found.node, found.kind) for found in app_surfaces(self.app, self.window.path)]
+        self._root_paths = {node.path for node, _ in roots}
+        return roots
+
+    def _scoped(self):
+        """Yield (node, depth, surface kind of its root or None) over every in-scope root."""
+        for root, kind in self._roots():
+            limit = MAIN_ELEMENTS if kind is None else SURFACE_ELEMENTS
+            walk = elements(root, limit=limit, accept=self._same_provider)
+            self._in_surface = kind is not None
+            while True:
+                try:
+                    node, depth = next(walk)
+                except StopIteration:
+                    break
+                except GLib.Error:
+                    if kind is None:
+                        raise
+                    break  # a dialog or menu that closed while we read it is simply gone
+                yield node, depth, kind if node.path == root.path else None
+
+    def _actions_for(self, node):
+        """Internal actions offered for this element (legacy "button"/"editable" included)."""
+        actions = set(native_actions(node))
+        if enabled_button(node):
+            actions.add("button")
+        if editable_field(node):
+            actions.update({"editable", "clear"})
+        return frozenset(actions)
+
+    def _entry(self, node, depth, surface, observed):
+        entry = {"name": node.get_name(), "role": node.get_role_name(), "depth": depth}
+        if surface is not None:
+            entry["surface"] = surface
+        actions = self._actions_for(node)
+        old = complete_field_text(node) if "editable" in actions else None
+        if old is None:
+            actions = actions - {"editable", "clear"}
+        if actions:
+            handle = new_handle()
+            kind = "button" if "button" in actions else "editable" if "editable" in actions else "element"
+            observed[handle] = ObservedControl(AccessibleRef.from_node(node), kind, old, actions)
+            entry.update(handle=handle, actions=public_actions(actions))
+            if "button" in actions:
+                entry["button"] = handle
+            if old is not None:
+                entry.update(editable=handle, text=old)
+        return entry
+
     def observe(self):
         self.observed.clear()
         observed = {}
         tree = []
-        for node, depth in elements(self._root(), accept=self._same_provider):
-            entry = {"name": node.get_name(), "role": node.get_role_name(), "depth": depth}
-            if enabled_button(node):
-                handle = secrets.token_urlsafe(16)
-                observed[handle] = ObservedControl(AccessibleRef.from_node(node), "button")
-                entry["button"] = handle
-            elif editable_field(node):
-                old = complete_field_text(node)
-                if old is not None:
-                    handle = secrets.token_urlsafe(16)
-                    observed[handle] = ObservedControl(AccessibleRef.from_node(node), "editable", old)
-                    entry.update(editable=handle, text=old)
-            tree.append(entry)
+        for node, depth, surface in self._scoped():
+            try:
+                tree.append(self._entry(node, depth, surface, observed))
+            except GLib.Error:
+                if not self._in_surface:
+                    raise  # the approved window itself failed: report it
         self._check_open()
         self.observed = observed
         return tree
 
     def _same_provider(self, node):
         return (node.app is not None and node.app.bus_name == self.window.provider
-                and (node.get_role() not in WINDOW_ROLES or node.path == self.window.path)) and not protected_field(node)
+                and (node.get_role() not in WINDOW_ROLES or node.path in self._root_paths)) and not protected_field(node)
 
     def _consume(self, handle, action):
         expected = self.observed.get(handle)
-        if expected is None or expected.action != action:
-            raise LookupError("Control handle is outside the current observation or has a different action")
+        if expected is None or not expected.allows(action):
+            raise LookupError("Control handle is outside the current observation or does not support that action")
         self.observed.clear()
-        for node, _ in elements(self._root(), accept=self._same_provider):
+        for node, _, _ in self._scoped():
             if AccessibleRef.from_node(node) == expected.ref:
                 self._check_open()
                 return node, expected
@@ -199,6 +260,33 @@ class SemanticWindow:
     def press_button(self, handle):
         node = self.consume_button(handle)
         activate_button_element(node, check_authority=self._check_open)
+
+    def perform(self, handle, action, **params):
+        """Run one element verb (click, toggle, select_option ...) on an observed handle."""
+        node, _ = self._consume(handle, action)
+        if action == "clear" and not editable_field(node):
+            raise LookupError("The observed control is no longer an editable text field")
+        return perform_native(node, action, params, self._check_open)
+
+    def send_key(self, combo):
+        raise NotImplementedError("key is not supported by the atspi adapter; select the window with the "
+                                  "default (vercel) adapter")
+
+    def open_surfaces(self):
+        """Currently open dialogs, menus and popovers of the approved window (no handles issued)."""
+        found = []
+        for node, _, surface in self._scoped():
+            kind = surface or inline_popup_kind(node)
+            if kind is not None:
+                found.append({"kind": kind, "name": node.get_name() or ""})
+        return found
+
+    def contains_text(self, text):
+        needle = text.casefold()
+        for node, _, _ in self._scoped():
+            if needle in (node.get_name() or "").casefold() or needle in (visible_text(node) or "").casefold():
+                return True
+        return False
 
     def replace_text(self, handle, value):
         if not isinstance(value, str) or len(value) > MAX_FIELD_CHARACTERS or "\0" in value:
