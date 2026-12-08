@@ -69,13 +69,29 @@ def test_render_summarises():
     assert doctor.render([Check("a", OK, "fine")]).endswith("Ready.")
 
 
+def test_tray_check():
+    calls = []
+
+    def run(command, timeout=5):
+        calls.append(command)
+        return 0, "(true,)"
+
+    present = doctor.check_tray(run)
+    assert present.status == OK and "org.kde.StatusNotifierWatcher" in calls[0]
+    absent = doctor.check_tray(lambda command, timeout=5: (0, "(false,)"))
+    assert absent.status == INFO and "notification" in absent.hint
+    broken = doctor.check_tray(lambda command, timeout=5: (1, "no bus"))
+    assert broken.status == INFO
+
+
 def test_crashing_check_is_contained(monkeypatch):
     def broken():
         raise RuntimeError("kaboom")
 
     for name in ("check_platform", "check_session", "check_python"):
         monkeypatch.setattr(doctor, name, lambda: Check(name, OK, "stub"))
-    for name in ("check_introspection", "check_accessibility", "check_portal", "check_codex", "check_host"):
+    for name in ("check_introspection", "check_accessibility", "check_portal", "check_tray", "check_codex",
+                 "check_host"):
         monkeypatch.setattr(doctor, name, lambda: [])
     monkeypatch.setattr(doctor, "check_compositor", broken)
     checks = doctor.run_checks()

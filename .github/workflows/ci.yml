@@ -75,3 +75,48 @@ jobs:
           "$cli" verify
           "$cli" --help
           cmp bom.cdx.json "$("$cli" kit-path)/bom.cdx.json"
+
+  e2e:
+    # Drives linux-window like an agent on a disposable headless desktop (Xvfb, private D-Bus and
+    # AT-SPI buses, openbox), acting as the human in the native chooser: 2 4 × 7 = must read 168.
+    # The vercel leg uses the agent-desktop shipped in the npm package; atspi is the native fallback.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        accessibility: [vercel, atspi]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install a headless desktop
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends python3-gi gir1.2-atspi-2.0 gir1.2-gtk-4.0 \
+            at-spi2-core dbus-daemon libglib2.0-bin gnome-calculator xvfb openbox x11-utils fuse3
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.accessibility == 'vercel'
+        with:
+          node-version: 24.13.1
+          package-manager-cache: false
+      - name: Install linux-window and agent-desktop from the npm package
+        if: matrix.accessibility == 'vercel'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 integrations/release/prepare-inputs.py
+          integrations/package-npm
+          version=$(node -p "require('./integrations/npm/package.json').version")
+          npm install --global --offline --ignore-scripts --no-audit --no-fund \
+            --prefix "$RUNNER_TEMP/npm-test" --cache "$RUNNER_TEMP/empty-cache" \
+            "$PWD/dist/linux-native-computer-use-$version.tgz"
+          "$RUNNER_TEMP/npm-test/bin/linux-native-computer-use" setup --prefix "$RUNNER_TEMP/prefix"
+          binary=$(echo "$RUNNER_TEMP"/prefix/share/native-linux-computer-use/window-*/agent-desktop)
+          test -x "$binary"
+          echo "DESKTOP_CONTROL_AGENT_DESKTOP=$binary" >> "$GITHUB_ENV"
+      - name: linux-window end to end
+        env:
+          ACCESSIBILITY: ${{ matrix.accessibility }}
+        run: tests/e2e_linux_window.sh --headless --accessibility "$ACCESSIBILITY"

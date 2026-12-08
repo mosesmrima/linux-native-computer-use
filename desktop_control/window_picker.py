@@ -10,10 +10,14 @@ from gi.repository import GLib, Gtk, Pango
 from .semantics import AccessibleRef, Atspi, applications_for_pid, top_level_windows
 
 
-def choose_window(pid=None, *, visual=False, timeout=None):
+def _require_display():
     if not Gtk.init_check():
         raise RuntimeError("A graphical session is required to choose a window")
     Atspi.set_timeout(1000, 2000)
+
+
+def _collect(pid=None, *, visual=False):
+    """Every open, non-defunct top-level window as (application name, title, pid, ref)."""
     desktop = Atspi.get_desktop(0)
     if pid is not None:
         apps = applications_for_pid(pid)
@@ -39,6 +43,35 @@ def choose_window(pid=None, *, visual=False, timeout=None):
                     choices.append((name, root.get_name() or "Untitled window", owner, AccessibleRef.from_node(root)))
         except GLib.Error:
             continue  # The application may have exited while the chooser was opening.
+    return choices
+
+
+def list_windows(pid=None):
+    """Open windows (optionally of one process) for matching against remembered apps; no UI."""
+    from .remembered_select import Candidate
+
+    _require_display()
+    try:
+        return [Candidate(owner, ref, name) for name, _title, owner, ref in _collect(pid)]
+    except LookupError:
+        return []  # The process has no accessible application.
+
+
+def choose_window_remember(pid=None, timeout=None, remember_days=None):
+    """The chooser with a "Remember this app" checkbox; returns a remembered_select.Choice."""
+    from .remembered_select import Choice
+
+    _require_display()
+    choices = _collect(pid)
+    if not choices:
+        raise LookupError("No accessible application windows are available")
+    owner, ref, name, remember = _present(choices, visual=False, timeout=timeout, remember_days=remember_days)
+    return Choice(owner, ref, name, remember)
+
+
+def choose_window(pid=None, *, visual=False, timeout=None):
+    _require_display()
+    choices = _collect(pid, visual=visual)
     if not choices:
         if visual:
             raise LookupError("No supported Qt window found. Start a Qt Widgets app with codex-window launch APP first.")
@@ -46,7 +79,12 @@ def choose_window(pid=None, *, visual=False, timeout=None):
     if visual and pid is not None and len(choices) == 1:
         _, _, owner, ref = choices[0]
         return owner, ref  # The app will ask the operator to approve this exact window.
+    owner, ref, _name, _remember = _present(choices, visual=visual, timeout=timeout)
+    return owner, ref
 
+
+def _present(choices, *, visual, timeout, remember_days=None):
+    """Show the chooser; returns (pid, ref, application name, remember ticked)."""
     window = Gtk.Window(title="Choose a window for Codex", default_width=520, default_height=440)
     outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     for side in ("top", "bottom", "start", "end"):
@@ -61,9 +99,11 @@ def choose_window(pid=None, *, visual=False, timeout=None):
     scroll.set_child(items)
     result = []
     loop = GLib.MainLoop()
+    remember = None
 
-    def accept(_button, owner, ref):
-        result.append((owner, ref))
+    def accept(_button, owner, ref, name):
+        ticked = remember is not None and remember.get_active()
+        result.append((owner, ref, name, ticked))
         loop.quit()
 
     duplicates = Counter((owner, title) for _, title, owner, _ in choices)
@@ -78,8 +118,19 @@ def choose_window(pid=None, *, visual=False, timeout=None):
         box.append(subtitle)
         button = Gtk.Button(child=box)
         button.update_property([Gtk.AccessibleProperty.LABEL], [f"{title} — {detail}"])
-        button.connect("clicked", accept, owner, ref)
+        button.connect("clicked", accept, owner, ref, name)
         items.append(button)
+    if remember_days:
+        # Only the person at the desktop can tick this: agents have no input to the desktop.
+        # A switch rather than Gtk.CheckButton: GTK 4 exposes no accessible action on check buttons,
+        # which would make the chooser untestable with tests/window_chooser_driver.py.
+        text = f"Remember this app for {remember_days} days (later selects of its only window skip this chooser)"
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        row.append(Gtk.Label(label=text, wrap=True, xalign=0, hexpand=True))
+        remember = Gtk.Switch(valign=Gtk.Align.CENTER)
+        remember.update_property([Gtk.AccessibleProperty.LABEL], [text])
+        row.append(remember)
+        outer.append(row)
     cancel = Gtk.Button(label="Cancel", halign=Gtk.Align.END)
     cancel.connect("clicked", lambda _button: loop.quit())
     outer.append(cancel)

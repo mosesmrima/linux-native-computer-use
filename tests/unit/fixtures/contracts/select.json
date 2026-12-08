@@ -1,0 +1,10 @@
+{
+  "session_id": "0123456789abcdef",
+  "title": "Rechner – Ü",
+  "application": "gnome-calculator",
+  "pid": 4242,
+  "adapter": "vercel",
+  "verify": true,
+  "chooser": true,
+  "tray_indicator": false
+}

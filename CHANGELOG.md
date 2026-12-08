@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
+### Added
+- **More actions on the approved window.** `click`, `toggle`, `check`, `uncheck`, `select-option`, `expand`, `collapse`, `scroll`, `set-value` and `clear` work on any actionable element. `observe` now gives each element a `handle` plus the `actions` it accepts (the old `button`/`editable` keys remain). Everything stays headless: actions that would need focus, a raised window or the real pointer are refused with `POLICY_DENIED`.
+- **`key`** sends an allow-listed key or chord only while the approved window (or its dialog) is active. Desktop shortcuts are always refused: any ctrl+alt chord, alt with a non-letter key, and every key bound in GNOME's window-manager, shell, media and custom shortcuts.
+- **`wait`** blocks, for at most 30 seconds, until text or one of the app's own surfaces (dialog, alert, menu, popover) appears or goes away.
+- **The app's own dialogs.** `observe` includes the approved window's dialogs, alerts and menus (rows with `surface`), so flows such as a Save dialog can be finished. Other main windows of the app are never included.
+- **Verified actions.** Every mutating command adds `effect` (`verified`, short `changed` diffs, `added`/`removed`, `waited_ms`, and `text_matches` for `set-text`) by comparing the window before and after, polling for up to 1 s. Turn it off per session with `select --no-verify`.
+- **Remembered apps.** The chooser has a **Remember this app** switch that only the person can turn on. `select --app APP` then skips the chooser when exactly one window of that app is open; the notification with Stop, idle timeout and revocation still apply. `grants` lists remembered apps and `grants --revoke APP` forgets one. Records expire after 30 days.
+- **`screenshot`** writes a PNG of the approved window only, never the whole screen. On X11 it reads the window's own pixels; on Wayland, or when that fails, it uses the ScreenCast portal, which asks once per session. Files are private (0600), the last 3 are kept, and all are removed when the session ends. `--max-width` downscales.
+- **`apps` and `open APP_ID`.** `open` shows a confirmation dialog (default Deny; it shows the command the app runs and the `.desktop` file it comes from) before starting an installed desktop app, then opens the chooser for that app's window. Terminal emulators and terminal apps are never offered. No paths, files, URLs or arguments are accepted.
+- **Tray indicator.** While a grant is active, a StatusNotifierItem shows which window an agent controls and offers "Stop agent access" (KDE Plasma, and GNOME with the AppIndicator extension, as on Ubuntu). The desktop notification remains. `doctor` reports whether a tray host is available.
+- `skills install --claude-permission` adds `Bash(linux-window:*)` to Claude Code's allowed permissions; `skills uninstall --claude-permission` removes only that entry.
+- End-to-end CI job: a headless Xvfb desktop, GNOME Calculator driven through `linux-window` until it reads 168 (`tests/e2e_linux_window.sh`, which also runs on a live desktop). Golden JSON contract tests for the command output.
+
+### Changed
+- `linux-window` commands come from one operation registry (`desktop_control/window_ops.py`); a new capability is one `ops_*.py` module.
+- Handles always start with `h`, so shells and argument parsers cannot mistake them for options.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added
