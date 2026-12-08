@@ -28,7 +28,7 @@ Codex runs shell commands in a sandbox that blocks every Unix socket, including 
 linux-native-computer-use skills install --codex-rule
 ```
 
-This writes `~/.codex/rules/linux-window.rules`, an exec-policy `prefix_rule` that allows only the window subcommands (`select`, `observe`, `press`, `set-text`, `status`, `release`, `sessions`) of `linux-window` or `~/.local/bin/linux-window`. The `linux-window` name cannot launch programs or start Codex turns. The window chooser still asks you every time. Remove it with `skills uninstall --codex-rule`. Without the rule, Codex in on-request approval mode can still ask you to approve each unsandboxed `linux-window` call. Other harnesses with optional sandboxes, such as Claude Code's sandbox mode, need the same exception.
+This writes `~/.codex/rules/linux-window.rules`, an exec-policy `prefix_rule` that allows only the window subcommands (`select`, `observe`, `press`, `set-text`, `screenshot`, `status`, `release`, `sessions`) of `linux-window` or `~/.local/bin/linux-window`. The `linux-window` name cannot launch programs or start Codex turns. The window chooser still asks you every time. Remove it with `skills uninstall --codex-rule`. Without the rule, Codex in on-request approval mode can still ask you to approve each unsandboxed `linux-window` call. Other harnesses with optional sandboxes, such as Claude Code's sandbox mode, need the same exception.
 
 ### Install through a harness's plugin system instead
 
@@ -48,11 +48,19 @@ linux-window select [--pid PID]      # a native chooser opens; you pick the wind
 linux-window observe                 # JSON: controls, text, button/editable handles
 linux-window press HANDLE
 linux-window set-text HANDLE 'value' # or: printf '%s' "$v" | linux-window set-text HANDLE -
+linux-window screenshot [--max-width N]  # PNG of the window; prints its path
 linux-window status | sessions
 linux-window release
 ```
 
 `select` starts a small background process that holds the grant for that one window. Later commands talk to it over a private Unix socket in `$XDG_RUNTIME_DIR` (mode 0700, same-user peers only). Every command prints JSON on stdout. Errors go to stderr with exit status 1.
+
+### Screenshots
+
+`linux-window screenshot` writes a PNG of the approved window only (never the whole screen) to the session's private runtime directory (mode 0600; the last 3 are kept; all are removed when the session ends) and prints `{path, width, height, source}`, so vision-capable agents can read apps with poor accessibility.
+
+- **X11** (`source: "x11"`): reads the approved window's own pixels through libX11. The window is matched to the approved AT-SPI window by process ID and title; an ambiguous match is refused. Capture requires a compositing manager (GNOME and KDE always run one), so covering windows never appear in the image; it is refused otherwise. Minimized windows and sandboxed (Flatpak/Snap) apps, whose window process ID differs, cannot be captured this way.
+- **Wayland, or X11 fallback** (`source: "portal"`): the desktop's ScreenCast portal asks you once per session which window to share. The portal cannot be told which window to offer, so **pick the same window you approved**: if you pick another one, the agent sees that window instead. The restore token is kept in memory only.
 
 Handles are single-use, so the agent must run `observe` again after each action. Password fields are never exposed.
 

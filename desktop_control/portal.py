@@ -94,19 +94,26 @@ class DesktopPortal:
         )
         return ControlSession(self.bus, response["session_handle"])
 
-    def _select_sources(self, session, source_types):
+    def _select_sources(self, session, source_types, extra=None):
         self.request(
             CAST, "SelectSources", "(oa{sv})", session.path,
-            options={"types": GLib.Variant("u", source_types), "multiple": GLib.Variant("b", False)},
+            options={"types": GLib.Variant("u", source_types), "multiple": GLib.Variant("b", False), **(extra or {})},
         )
 
-    def start_capture(self, *, source_type=WINDOW, prompt_timeout=120):
-        """Open an observation-only grant and require exactly the selected source type."""
+    def start_capture(self, *, source_type=WINDOW, prompt_timeout=120, persist_mode=0, restore_token=None):
+        """Open an observation-only grant and require exactly the selected source type.
+
+        ``persist_mode`` 1 lets the portal remember the choice while this process runs; a
+        ``restore_token`` from an earlier grant reopens it without asking again where supported.
+        """
         if source_type not in (MONITOR, WINDOW):
             raise ValueError("Select a window or monitor capture")
+        extra = {"persist_mode": GLib.Variant("u", persist_mode)} if persist_mode else {}
+        if restore_token:
+            extra["restore_token"] = GLib.Variant("s", restore_token)
         session = self._create_session(CAST)
         try:
-            self._select_sources(session, source_type)
+            self._select_sources(session, source_type, extra)
             session.grant = self.request(CAST, "Start", "(osa{sv})", session.path, "", timeout=prompt_timeout)
             session.require_stream(source_type=source_type)
             return session

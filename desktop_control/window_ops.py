@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 # Modules that register operations, imported in this order. Add new capability modules here.
-PLUGINS: tuple[str, ...] = ("ops_core",)
+PLUGINS: tuple[str, ...] = ("ops_core", "ops_screenshot")
 
 _TYPES: dict[str, type] = {"str": str, "int": int, "float": float, "bool": bool}
 

@@ -23,6 +23,7 @@ workflow:
   %(prog)s observe                   controls, text and handles (JSON)
   %(prog)s press BUTTON              activate a button handle from observe
   %(prog)s set-text EDITABLE TEXT    replace a field (use - to read TEXT from stdin)
+  %(prog)s screenshot                PNG of the window; prints its path
   %(prog)s release                   end access
 
 Revoke from any terminal with: codex-window stop [SESSION_ID]. Check this desktop: linux-native-computer-use doctor.
