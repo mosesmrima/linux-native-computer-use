@@ -60,7 +60,7 @@ Sessions belong to your user account, not to one agent: any program running as y
 
 ### Opening apps
 
-`linux-window` never runs a command the agent names. `linux-window apps` lists installed desktop apps (hidden, no-display and terminal apps are left out). `linux-window open APP_ID` shows a dialog, "Claude Code wants to open Calculator. Allow?". Deny is the default, and closing it or waiting 60 seconds also refuses. Only after you click **Allow** does the app start, with no files or arguments, and the chooser then offers only that app's windows. You still pick the window.
+`linux-window` never runs a command the agent names. `linux-window apps` lists installed desktop apps (hidden, no-display and terminal apps and terminal emulators are left out). `linux-window open APP_ID` shows a dialog, "Claude Code wants to open Calculator. Allow?", with the app ID, the command it runs and the .desktop file it comes from. Check those: an app name comes from a file any program running as you could have written. Deny is the default, and closing it or waiting 60 seconds also refuses. Only after you click **Allow** does the app start, with no files or arguments, and the chooser then offers only that app's windows. You still pick the window.
 
 ## Ending access
 

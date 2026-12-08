@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import re
 import time
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -31,12 +32,27 @@ _AGENTS = (("CLAUDECODE", "Claude Code"), ("CODEX_SANDBOX", "Codex"), ("CODEX_TH
            ("CODEX_HOME", "Codex"), ("GEMINI_CLI", "Gemini CLI"), ("CURSOR_AGENT", "Cursor"),
            ("CURSOR_TRACE_ID", "Cursor"))
 Window = tuple[int, str, str]  # (process ID, AT-SPI provider, object path)
+NAME_LIMIT = 80
+
+
+def plain_text(value: str | None, limit: int = NAME_LIMIT) -> str:
+    """Drop control and format characters (newlines, bidi overrides) and cap the length."""
+    text = "".join(ch for ch in value or "" if unicodedata.category(ch) not in ("Cc", "Cf", "Zl", "Zp"))
+    return text if len(text) <= limit else f"{text[:limit]}..."
 
 
 @dataclass(frozen=True)
 class App:
     id: str
     name: str
+    command: str = ""  # The entry's Exec line, shown to the operator; empty for D-Bus activation.
+    source: str = ""  # The .desktop file the entry was read from.
+
+    @classmethod
+    def from_info(cls, info: Any) -> App:
+        app_id = info.get_id()
+        return cls(app_id, plain_text(info.get_name()) or app_id,
+                   plain_text(info.get_commandline(), 300), plain_text(info.get_filename(), 300))
 
     def as_dict(self) -> dict[str, str]:
         return {"id": self.id, "name": self.name}
@@ -59,14 +75,18 @@ def is_launchable(info: Any) -> bool:
         return False
     if info.get_nodisplay() or info.get_is_hidden() or not info.should_show():
         return False
-    return not info.get_boolean("Terminal")  # A terminal app would open a shell-capable window.
+    if info.get_boolean("Terminal"):
+        return False  # A terminal app would open a shell-capable window.
+    # Terminal emulators declare Terminal=false, yet their window is a shell outside any sandbox.
+    return "TerminalEmulator" not in (info.get_categories() or "").split(";")
 
 
 def list_apps(infos: Iterable[Any] | None = None) -> list[dict[str, str]]:
     if infos is None:
         infos = (info for info in Gio.AppInfo.get_all() if isinstance(info, Gio.DesktopAppInfo))
-    apps = {App(info.get_id(), info.get_name() or info.get_id()) for info in infos if is_launchable(info)}
-    return [app.as_dict() for app in sorted(apps, key=lambda app: (app.name.casefold(), app.id))]
+    apps = {App.from_info(info) for info in infos if is_launchable(info)}
+    listed = {(app.id, app.name) for app in apps}
+    return [{"id": app_id, "name": name} for app_id, name in sorted(listed, key=lambda e: (e[1].casefold(), e[0]))]
 
 
 def find_app(app_id: str, *, lookup: Callable[[str], Any] = Gio.DesktopAppInfo.new) -> Any:
@@ -90,6 +110,13 @@ def prompt_text(agent: str, app: App) -> str:
     return f"{agent} wants to open {app.name}. Allow?"
 
 
+def detail_text(app: App) -> str:
+    """What will really run: the name comes from a file anyone running as the user could have written."""
+    command = app.command or "(started by D-Bus activation)"
+    return (f"App ID: {app.id}\nRuns: {command}\nFrom: {app.source or 'unknown'}\n"
+            "It starts with no files or arguments. You will then choose which of its windows the agent may use.")
+
+
 def confirm_in_dialog(agent: str, app: App, timeout: float) -> bool:
     """Ask in a GTK window the agent cannot operate. Deny, Escape, closing and timeout all deny."""
     gi.require_version("Gtk", "4.0")
@@ -105,8 +132,7 @@ def confirm_in_dialog(agent: str, app: App, timeout: float) -> bool:
     heading = Gtk.Label(label=prompt_text(agent, app), wrap=True, xalign=0)  # Plain text, never markup.
     heading.add_css_class("title-4")
     outer.append(heading)
-    detail = Gtk.Label(label=f"{app.id} starts with no files or arguments. You will then choose which "
-                             "of its windows the agent may use.", wrap=True, xalign=0)
+    detail = Gtk.Label(label=detail_text(app), wrap=True, xalign=0)  # Plain text, never markup.
     detail.add_css_class("dim-label")
     outer.append(detail)
     buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.END)
@@ -268,7 +294,7 @@ def open_app(app_id: str, *, timeout: float, idle_minutes: float, accessibility:
              snapshot: Callable[[], frozenset[Window]] = snapshot_windows,
              resolve_executable: Callable[[str], str | None] = resolve_executable) -> dict[str, Any]:
     info = find_app(app_id, lookup=lookup)
-    app = App(info.get_id(), info.get_name() or info.get_id())
+    app = App.from_info(info)
     if start is None:
         from .window_session import check_desktop_reachable, start
         check_desktop_reachable()

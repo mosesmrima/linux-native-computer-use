@@ -43,7 +43,7 @@ linux-window apps                               # JSON {"apps": [{"id", "name"}]
 linux-window open org.gnome.Calculator.desktop  # takes the same options as select
 ```
 
-`open` takes only an `id` from `apps` (no paths, files, URLs or arguments). Tell the user first: a dialog asks them to allow it (Deny, closing or 60 s without an answer refuses), the app starts with no files, and the chooser then offers only that app's windows. It prints the `select` JSON plus `opened` (`id`, `name`, `pid`). If the user declines, do not retry unasked.
+`open` takes only an `id` from `apps` (no paths, files, URLs or arguments; terminals are never offered). Never create or edit `.desktop` files to make an app openable. Tell the user first: a dialog asks them to allow it (Deny, closing or 60 s without an answer refuses), the app starts with no files, and the chooser then offers only that app's windows. It prints the `select` JSON plus `opened` (`id`, `name`, `pid`). If the user declines, do not retry unasked.
 
 ## Rules
 
