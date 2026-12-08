@@ -22,9 +22,10 @@ linux-native-computer-use doctor           # checks this desktop and explains an
 Then ask your agent: *"Use the Calculator to compute 24 × 7."* A chooser opens and you pick the window. The agent then drives it with plain commands ([guide](docs/agents.md)):
 
 ```sh
-linux-window select          # you pick the window
-linux-window observe         # controls, text and handles as JSON
-linux-window press HANDLE    # or: linux-window set-text HANDLE 'value'
+linux-window select          # you pick the window (or: open APP_ID, after you click Allow)
+linux-window observe         # controls, text, dialogs and handles as JSON
+linux-window press HANDLE    # or: set-text, click, toggle, select-option, set-value, scroll, key, wait ...
+linux-window screenshot      # PNG of that window only, for vision-capable agents
 linux-window release
 ```
 
@@ -40,7 +41,7 @@ Stop access any time with `linux-window release`, `codex-window stop`, the notif
 
 | Mode | Command | Needs | Agent can |
 | --- | --- | --- | --- |
-| Agent commands | `linux-window select/observe/press/set-text` | Any GNOME/KDE desktop with AT-SPI, Wayland or X11 | Your agent reads controls, presses buttons, replaces text fields |
+| Agent commands | `linux-window select/observe/press/set-text/…` | Any GNOME/KDE desktop with AT-SPI, Wayland or X11 | Your agent reads controls and the app's own dialogs, presses, toggles, selects, sets values, scrolls and types into fields, with each action verified; takes screenshots of that window only |
 | Codex turn (accessibility) | `codex-window --prompt …` | Same, plus a signed-in Codex | A dedicated, locked-down Codex turn does the same |
 | Compositor | `codex-window --compositor --prompt …` | Debian 13 with the bundled patched GNOME 48.7 or KWin 6.3.6, Wayland login | See, click and type in one already-open surface |
 | Visual (Qt) | `codex-window --visual --prompt …` | Qt 6 Widgets app started with `codex-window launch` | Window image, clicks and text |
@@ -55,8 +56,10 @@ Stop access any time with `linux-window release`, `codex-window stop`, the notif
 ## Commands
 
 ```text
-linux-native-computer-use setup | skills install | doctor | uninstall | verify | kit-path | preview | run | codex
-linux-window select [--pid PID] | observe | press HANDLE | set-text HANDLE TEXT | status | sessions | release
+linux-native-computer-use setup | skills install [--codex-rule] [--claude-permission] | doctor | uninstall | verify | kit-path | preview | run | codex
+linux-window select [--pid PID | --app APP] [--no-verify] | open APP_ID | apps | grants [--revoke APP]
+linux-window observe | press | set-text | click | toggle | check | uncheck | select-option | expand | collapse
+linux-window scroll | set-value | clear | key COMBO | wait | screenshot | status | sessions | release
 codex-window --prompt TASK [--pid PID] [--compositor | --visual] [--timeout SECONDS]
 codex-window doctor | stop [SESSION_ID] | launch APP [ARGS] | --version
 ```
@@ -78,7 +81,8 @@ Every command has `--help`.
 | You keep using the computer during a turn | Yes, input stays on your seat | No, they move your pointer and focus | Yes |
 | Scope of access | One window you pick | Whole screen | Whole virtual desktop |
 | Native Wayland on GNOME and KDE | Yes | Often X11 or wlroots only | n/a |
-| Revocation | Stop command, notification, window close | Kill the process | Stop the container |
+| Revocation | Stop command, notification, tray, window close | Kill the process | Stop the container |
+| Consent | Native chooser per window; optional per-app "Remember"; opening an app needs your Allow | OS-level permission, then any app | n/a |
 
 ---
 

@@ -1,6 +1,6 @@
 {
   "name": "linux-window",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Operate one Linux desktop window the user chooses (read controls, press buttons, fill fields) in the background, with native consent and revocation.",
   "author": { "name": "mosesmrima", "url": "https://github.com/mosesmrima" },
   "homepage": "https://github.com/mosesmrima/linux-native-computer-use#readme",

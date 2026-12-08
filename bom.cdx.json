@@ -6,9 +6,9 @@
     "component": {
       "type": "application",
       "name": "linux-native-computer-use",
-      "version": "0.2.0",
-      "bom-ref": "pkg:npm/linux-native-computer-use@0.2.0",
-      "purl": "pkg:npm/linux-native-computer-use@0.2.0",
+      "version": "0.3.0",
+      "bom-ref": "pkg:npm/linux-native-computer-use@0.3.0",
+      "purl": "pkg:npm/linux-native-computer-use@0.3.0",
       "licenses": [
         {
           "license": {
@@ -186,7 +186,7 @@
   ],
   "dependencies": [
     {
-      "ref": "pkg:npm/linux-native-computer-use@0.2.0",
+      "ref": "pkg:npm/linux-native-computer-use@0.3.0",
       "dependsOn": [
         "native-window-control-gnome_0.1~experimental2_amd64.deb",
         "native-window-control-kde_0.1~experimental2_amd64.deb",
