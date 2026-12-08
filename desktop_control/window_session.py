@@ -31,7 +31,6 @@ REQUEST_LIMIT = 1 << 20
 POLL_SECONDS = 0.05
 RECEIVE_SECONDS = 5
 CHOOSER_SECONDS = 600
-OPERATIONS = ("observe", "press", "set_text", "status", "release")
 
 
 class SessionError(Exception):
@@ -261,17 +260,17 @@ class WindowGrant:
     def handle(self, operation: str, args: dict[str, Any]) -> Any:
         if operation == "status":
             return {**self.description, "active": True}
-        names = {"observe": ("window_observe", ()), "press": ("window_press", ("button",)),
-                 "set_text": ("window_set_text", ("editable", "text"))}
-        if operation not in names:
-            raise SessionError(f"Unknown operation: {operation}")
-        tool, fields = names[operation]
-        if set(args) != set(fields) or not all(isinstance(args[field], str) for field in fields):
-            raise SessionError(f"{operation} expects string arguments: {', '.join(fields) or 'none'}")
+        from .window_ops import OperationError, get, validate
+
+        try:
+            spec = get(operation)
+            values = validate(spec, args)
+        except OperationError as error:
+            raise SessionError(str(error)) from error
         self.require_open()
-        items = self.tools.dispatch(tool, args)
+        result = spec.run(self, values)
         self.require_open()
-        return json.loads(items[0]["text"])
+        return result
 
     def close(self) -> None:
         self.resources.close()
@@ -351,7 +350,7 @@ def _answer(grant: WindowGrant, connection: socket.socket) -> tuple[str | None, 
             reply, stop = {"ok": True, "result": {"released": grant.description.get("session_id")}}, "released"
         else:
             reply = {"ok": True, "result": grant.handle(operation, message.get("args") or {})}
-            used = operation in OPERATIONS
+            used = operation != "status"  # handle() raised for anything unregistered
     except PermissionError as error:
         reply, stop = {"ok": False, "error": f"Window access ended: {error}. Run select again."}, "revoked"
     except GLib.Error as error:

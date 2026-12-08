@@ -31,7 +31,7 @@ def test_requests_map_to_session_operations(monkeypatch):
         ("a" * 16, "press", {"button": "h1"}),
         ("b" * 16, "set_text", {"editable": "e1", "text": "hello"}),
         ("a" * 16, "set_text", {"editable": "e1", "text": "from stdin"}),
-        ("a" * 16, "observe", None),
+        ("a" * 16, "observe", {}),
         ("a" * 16, "release", None),
     ]
 

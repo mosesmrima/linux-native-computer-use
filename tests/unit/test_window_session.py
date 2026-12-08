@@ -138,7 +138,7 @@ def test_grant_handle_validates_arguments():
     assert grant.handle("status", {})["active"] is True
     with pytest.raises(SessionError, match="Unknown operation"):
         grant.handle("delete_everything", {})
-    with pytest.raises(SessionError, match="string arguments"):
+    with pytest.raises(SessionError, match="button must be str"):
         grant.handle("press", {"button": 5})
 
 

@@ -10,9 +10,13 @@ import json
 import sys
 from typing import Any
 
+from .window_ops import load as load_operations
 from .window_session import DEFAULT_IDLE_MINUTES, ENV_SESSION, SessionError, active_sessions, request, resolve_session, start
 
-COMMANDS = ("select", "observe", "press", "set-text", "status", "release", "sessions")
+# Commands that act on an approved window come from the operation registry (window_ops.py).
+SESSION_COMMANDS = ("select", "status", "release", "sessions")
+COMMANDS = ("select", *(operation.command for operation in load_operations().values()), "status", "release", "sessions")
+_PYTHON_TYPES = {"str": str, "int": int, "float": float}
 WORKFLOW = f"""\
 workflow:
   %(prog)s select [--pid PID]        the operator picks a window; prints its session
@@ -45,12 +49,22 @@ def build_parser(prog: str) -> argparse.ArgumentParser:
     select.add_argument("--accessibility", choices=("vercel", "atspi", "auto"), default="vercel",
                         help="accessibility adapter (default: bundled Vercel agent-desktop)")
     select.add_argument("--timeout", type=float, default=600, help="seconds to wait for the operator")
-    add("observe", "read the window's controls, text and current handles")
-    press = add("press", "activate an observed button without moving the pointer or focus")
-    press.add_argument("button", help="button handle from the latest observe")
-    set_text = add("set-text", "replace the full value of an observed editable field")
-    set_text.add_argument("editable", help="editable handle from the latest observe")
-    set_text.add_argument("text", help="new value, or - to read it from standard input")
+    for operation in load_operations().values():
+        sub = add(operation.command, operation.help)
+        if operation.epilog:
+            sub.epilog = operation.epilog
+        for argument in operation.arguments:
+            if argument.type == "bool":
+                sub.add_argument(f"--{argument.name.replace('_', '-')}", dest=argument.name, action="store_true",
+                                 help=argument.help)
+            elif argument.flag:
+                sub.add_argument(f"--{argument.name.replace('_', '-')}", dest=argument.name, type=_PYTHON_TYPES[argument.type],
+                                 default=argument.default, choices=argument.choices, help=argument.help)
+            elif argument.required and argument.default is None:
+                sub.add_argument(argument.name, type=_PYTHON_TYPES[argument.type], choices=argument.choices, help=argument.help)
+            else:
+                sub.add_argument(argument.name, nargs="?", type=_PYTHON_TYPES[argument.type], default=argument.default,
+                                 choices=argument.choices, help=argument.help)
     add("status", "show the selected window and whether access is still active")
     add("release", "end access to the window")
     add("sessions", "list active window sessions", session=False)
@@ -66,13 +80,16 @@ def execute(args: argparse.Namespace, stdin=None) -> Any:
     if args.command == "sessions":
         return {"sessions": active_sessions()}
     session = resolve_session(args.session)
-    if args.command == "press":
-        return request(session, "press", {"button": args.button})
-    if args.command == "set-text":
-        text = (stdin or sys.stdin).read() if args.text == "-" else args.text
-        return request(session, "set_text", {"editable": args.editable, "text": text})
-    operation = {"observe": "observe", "status": "status", "release": "release"}[args.command]
-    return request(session, operation)
+    if args.command in ("status", "release"):
+        return request(session, args.command)
+    operation = next(op for op in load_operations().values() if op.command == args.command)
+    values = {}
+    for argument in operation.arguments:
+        value = getattr(args, argument.name)
+        if argument.stdin and value == "-":
+            value = (stdin or sys.stdin).read()
+        values[argument.name] = value
+    return request(session, operation.name, values)
 
 
 def main(argv: list[str] | None = None, prog: str = "linux-window") -> int:
