@@ -1,0 +1,1355 @@
+From b4413420c86ef94de443fbecc909997f35880257 Mon Sep 17 00:00:00 2001
+From: Moses Mrima <49630607+mosesmrima@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 12:00:00 +0000
+Subject: [PATCH 6/6] plugins: Add an experimental window-control plugin
+
+Adds the compositor side that uses the per-connection seat endpoints:
+
+ - a picker opened by a session-bus caller, listing normal native
+   xdg_toplevel windows with thumbnails for duplicate titles and a
+   default Cancel button; the caller's PID is shown;
+ - a visible "Stop window control" button, plus revocation on window
+   close, unmap or surface change, screen lock, caller disconnect and
+   user interaction with the controlled client;
+ - Capture (root shm buffer, or the root DMA-BUF surface item rendered
+   into a private OpenGL framebuffer; untransformed, unscaled roots
+   without subsurfaces, up to 4 megapixels), Click, Drag, Scroll, Key
+   (fixed allow-list of editing chords), Type and UnicodeType, all
+   gated on a single-use frame token whose pixels must still match;
+ - a gtk_shell1 v7 implementation (KWin has none) so a GTK window can
+   bind its D-Bus action group and AT-SPI root to the selected surface,
+   checked against the Wayland peer's process on each bus.
+
+The plugin is disabled by default, only builds with
+KWIN_BUILD_WINDOW_CONTROL=ON, and additionally refuses to load unless
+the compositor was started with NATIVE_WINDOW_CONTROL=1.
+
+This commit is a verbatim import of the out-of-tree plugin used for the
+experimental Debian builds, posted for design review. Known cleanups
+before it could merge: drop the ALLOW_LEGACY_KWIN_SEAT and private-trial
+code paths, drop the exported releaseWindowInputView() helper, replace
+the org.example D-Bus name, add SPDX headers to control.cpp, move the
+consent UI to the portal frontend, and port to current master. The
+in-tree CMake glue has not been compiled.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/plugins/CMakeLists.txt                    |   5 +
+ src/plugins/windowcontrol/CMakeLists.txt      |  28 +
+ src/plugins/windowcontrol/capture.cpp         | 122 ++++
+ src/plugins/windowcontrol/capture.h           |  10 +
+ src/plugins/windowcontrol/control.cpp         | 621 ++++++++++++++++++
+ src/plugins/windowcontrol/gtkmetadata.cpp     | 209 ++++++
+ src/plugins/windowcontrol/gtkmetadata.h       |  17 +
+ src/plugins/windowcontrol/metadata.json       |   1 +
+ .../windowcontrol/protocol/gtk-shell.xml      | 116 ++++
+ src/plugins/windowcontrol/unicodeinput.cpp    |  84 +++
+ src/plugins/windowcontrol/unicodeinput.h      |  15 +
+ 11 files changed, 1228 insertions(+)
+ create mode 100644 src/plugins/windowcontrol/CMakeLists.txt
+ create mode 100644 src/plugins/windowcontrol/capture.cpp
+ create mode 100644 src/plugins/windowcontrol/capture.h
+ create mode 100644 src/plugins/windowcontrol/control.cpp
+ create mode 100644 src/plugins/windowcontrol/gtkmetadata.cpp
+ create mode 100644 src/plugins/windowcontrol/gtkmetadata.h
+ create mode 100644 src/plugins/windowcontrol/metadata.json
+ create mode 100644 src/plugins/windowcontrol/protocol/gtk-shell.xml
+ create mode 100644 src/plugins/windowcontrol/unicodeinput.cpp
+ create mode 100644 src/plugins/windowcontrol/unicodeinput.h
+
+diff --git a/src/plugins/CMakeLists.txt b/src/plugins/CMakeLists.txt
+index 17df48b814..70211d5836 100644
+--- a/src/plugins/CMakeLists.txt
++++ b/src/plugins/CMakeLists.txt
+@@ -134,3 +134,8 @@ endif()
+ if (KWIN_BUILD_EIS)
+     add_subdirectory(eis)
+ endif()
++
++option(KWIN_BUILD_WINDOW_CONTROL "Build the experimental per-window agent control plugin" OFF)
++if (KWIN_BUILD_WINDOW_CONTROL)
++    add_subdirectory(windowcontrol)
++endif()
+diff --git a/src/plugins/windowcontrol/CMakeLists.txt b/src/plugins/windowcontrol/CMakeLists.txt
+new file mode 100644
+index 0000000000..37a77583b8
+--- /dev/null
++++ b/src/plugins/windowcontrol/CMakeLists.txt
+@@ -0,0 +1,28 @@
++# SPDX-FileCopyrightText: 2026 Moses Mrima
++# SPDX-License-Identifier: BSD-3-Clause
++#
++# In-tree build glue for the window-control plugin. Draft: it has not been
++# compiled inside the KWin tree yet (the out-of-tree build is
++# native/kwin-window-control/CMakeLists.txt in linux-native-computer-use).
++
++kcoreaddons_add_plugin(windowcontrol INSTALL_NAMESPACE "kwin/plugins")
++
++find_program(WAYLAND_SCANNER_EXECUTABLE wayland-scanner REQUIRED)
++set(GTK_SHELL_XML "${CMAKE_CURRENT_SOURCE_DIR}/protocol/gtk-shell.xml")
++add_custom_command(OUTPUT gtk-shell-server.h gtk-shell-protocol.c
++    COMMAND "${WAYLAND_SCANNER_EXECUTABLE}" server-header "${GTK_SHELL_XML}" gtk-shell-server.h
++    COMMAND "${WAYLAND_SCANNER_EXECUTABLE}" private-code "${GTK_SHELL_XML}" gtk-shell-protocol.c
++    DEPENDS "${GTK_SHELL_XML}" VERBATIM)
++
++target_sources(windowcontrol PRIVATE
++    control.cpp
++    capture.cpp
++    gtkmetadata.cpp
++    unicodeinput.cpp
++    ${CMAKE_CURRENT_BINARY_DIR}/gtk-shell-server.h
++    ${CMAKE_CURRENT_BINARY_DIR}/gtk-shell-protocol.c
++)
++target_include_directories(windowcontrol PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
++# gtk_shell1 resources belong to the display and outlive a plugin unload.
++target_link_options(windowcontrol PRIVATE -Wl,-z,nodelete)
++target_link_libraries(windowcontrol PRIVATE kwin Qt::Widgets Qt::DBus XKB::XKB epoxy::epoxy)
+diff --git a/src/plugins/windowcontrol/capture.cpp b/src/plugins/windowcontrol/capture.cpp
+new file mode 100644
+index 0000000000..9838e0e842
+--- /dev/null
++++ b/src/plugins/windowcontrol/capture.cpp
+@@ -0,0 +1,122 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#include "capture.h"
++
++#include <compositor.h>
++#include <core/graphicsbufferview.h>
++#include <core/rendertarget.h>
++#include <core/renderviewport.h>
++#include <effect/effect.h>
++#include <effect/effecthandler.h>
++#include <opengl/glframebuffer.h>
++#include <opengl/gltexture.h>
++#include <opengl/openglcontext.h>
++#include <scene/itemrenderer.h>
++#include <scene/surfaceitem_wayland.h>
++#include <scene/workspacescene.h>
++#include <wayland/surface.h>
++#include <window.h>
++
++#include <QScopeGuard>
++#include <algorithm>
++#include <iterator>
++
++using namespace KWin;
++
++// Render only the granted Wayland root item into a private framebuffer. The
++// renderer imports and samples the client buffer using KWin's normal backend.
++static QImage renderRoot(KWin::Window *window, KWin::SurfaceInterface *surface)
++{
++    if (!effects || !effects->isOpenGLCompositing()) {
++        return {};
++    }
++    auto *item = qobject_cast<SurfaceItemWayland *>(window->surfaceItem());
++    if (!item || item->surface() != surface || !item->sortedChildItems().isEmpty() ||
++        !item->transform().isIdentity() || item->destinationSize() != surface->size()) {
++        return {};
++    }
++    auto *scene = Compositor::self()->scene();
++    auto *context = effects->openglContext();
++    auto *previous = OpenGlContext::currentContext();
++    if (!scene || !scene->renderer() || !context || !context->hasVersion(Version(3, 0)) ||
++        (previous && previous != context) || !effects->makeOpenGLContextCurrent()) {
++        return {};
++    }
++    auto restoreContext = qScopeGuard([previous] {
++        if (!previous) effects->doneOpenGLContextCurrent();
++    });
++    if (context->currentFramebuffer()) return {};
++    // Require a contiguous, unbound readback destination. Some drivers fall
++    // back from glReadnPixels to glReadPixels, which has no length argument.
++    GLint alignment;
++    glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
++    if (alignment != 1 && alignment != 2 && alignment != 4) return {};
++    for (GLenum state : {GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS, GL_PACK_SKIP_PIXELS,
++                         GL_PIXEL_PACK_BUFFER_BINDING}) {
++        GLint value;
++        glGetIntegerv(state, &value);
++        if (value != 0) return {};
++    }
++    if (context->supportsPackInvert()) {
++        GLboolean invert;
++        glGetBooleanv(GL_PACK_INVERT_MESA, &invert);
++        if (invert) return {};
++    }
++    GLboolean colorMask[4];
++    glGetBooleanv(GL_COLOR_WRITEMASK, colorMask);
++    if (glIsEnabled(GL_SCISSOR_TEST) ||
++        !std::all_of(std::begin(colorMask), std::end(colorMask), [](GLboolean b) { return b == GL_TRUE; })) {
++        return {};
++    }
++    auto texture = GLTexture::allocate(GL_RGBA8, surface->size().toSize());
++    if (!texture) {
++        return {};
++    }
++    texture->setContentTransform(OutputTransform::FlipY);
++    GLFramebuffer framebuffer(texture.get());
++    if (!framebuffer.valid()) {
++        return {};
++    }
++    QImage pixels(texture->size(), QImage::Format_RGBA8888_Premultiplied);
++    if (pixels.isNull()) {
++        return {};
++    }
++    pixels.fill(Qt::transparent);
++    RenderTarget target(&framebuffer);
++    // The scene renderer applies the root item's own position. Its ancestors
++    // are excluded because desktop contents outside this surface are private.
++    RenderViewport viewport(QRectF(item->position(), item->destinationSize()), 1., target);
++    auto *renderer = scene->renderer();
++    renderer->beginFrame(target, viewport);
++    GLfloat clearColor[4];
++    glGetFloatv(GL_COLOR_CLEAR_VALUE, clearColor);
++    glClearColor(0, 0, 0, 0);
++    glClear(GL_COLOR_BUFFER_BIT);
++    renderer->renderItem(target, viewport, item, Scene::PAINT_WINDOW_TRANSFORMED, infiniteRegion(), WindowPaintData{});
++    glClearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
++    context->glReadnPixels(0, 0, pixels.width(), pixels.height(), GL_RGBA, GL_UNSIGNED_BYTE, pixels.sizeInBytes(), pixels.bits());
++    const auto *pixmap = item->pixmap();
++    const bool success = glGetError() == GL_NO_ERROR && pixmap && !pixmap->isDiscarded() &&
++        pixmap->buffer() == surface->buffer() && pixmap->texture()->isValid();
++    renderer->endFrame();
++    return success ? pixels : QImage();
++}
++
++QImage readWindowSurface(Window *window, SurfaceInterface *surface)
++{
++    if (!window || !surface || window->surface() != surface || !surface->isMapped() ||
++        !surface->above().isEmpty() || !surface->below().isEmpty()) {
++        return {};
++    }
++    auto *buffer = surface->buffer();
++    if (!buffer || buffer->size() != surface->size() ||
++        buffer->size().width() <= 0 || buffer->size().height() <= 0 ||
++        qint64(buffer->size().width()) * buffer->size().height() > 4194304 ||
++        surface->bufferSourceBox() != QRectF(QPointF(), buffer->size()) ||
++        surface->bufferTransform() != OutputTransform::Normal) {
++        return {};
++    }
++    if (buffer->dmabufAttributes()) return renderRoot(window, surface);
++    if (!buffer->shmAttributes()) return {};
++    GraphicsBufferView view(buffer);
++    return view.isNull() ? QImage() : view.image()->copy();
++}
+diff --git a/src/plugins/windowcontrol/capture.h b/src/plugins/windowcontrol/capture.h
+new file mode 100644
+index 0000000000..c7b00390d2
+--- /dev/null
++++ b/src/plugins/windowcontrol/capture.h
+@@ -0,0 +1,10 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#pragma once
++
++class QImage;
++namespace KWin {
++class SurfaceInterface;
++class Window;
++}
++
++QImage readWindowSurface(KWin::Window *window, KWin::SurfaceInterface *surface);
+diff --git a/src/plugins/windowcontrol/control.cpp b/src/plugins/windowcontrol/control.cpp
+new file mode 100644
+index 0000000000..e9e167d875
+--- /dev/null
++++ b/src/plugins/windowcontrol/control.cpp
+@@ -0,0 +1,621 @@
++// Native trial for KWin 6.3.6's virtual test desktop. The grant is selected in KWin.
++#include <plugin.h>
++#include <wayland_server.h>
++#include <workspace.h>
++#include <window.h>
++#include <main.h>
++#include <screenlockerwatcher.h>
++#include <wayland/seat.h>
++#if !defined(KWIN_HAS_WINDOW_INPUT_ROUTING) && !defined(ALLOW_LEGACY_KWIN_SEAT)
++#error "Window control requires patched KWin 6.3.6 headers. For the stock-seat regression only, configure -DALLOW_LEGACY_KWIN_SEAT=ON."
++#endif
++#include <wayland/keyboard.h>
++#include <wayland/surface.h>
++#include <wayland/xdgshell.h>
++#include <wayland/clientconnection.h>
++#include <wayland/pointer.h>
++#include <wayland-server-core.h>
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <functional>
++#include <optional>
++#include "gtkmetadata.h"
++#include "unicodeinput.h"
++#include <QDBusArgument>
++#include <QDBusPendingCallWatcher>
++#include <QDBusSignature>
++#include <cstring>
++#include "capture.h"
++#include <QBuffer>
++#include <QGuiApplication>
++#include <QIcon>
++#include <QPixmap>
++#include <QScreen>
++#include <QDBusConnection>
++#include <QDBusContext>
++#include <QDBusConnectionInterface>
++#include <QDBusReply>
++#include <QDBusMessage>
++#include <QDBusServiceWatcher>
++#include <QMessageBox>
++#include <QPushButton>
++#include <QPointer>
++#include <QUuid>
++#include <linux/input-event-codes.h>
++#include <xkbcommon/xkbcommon.h>
++
++#ifdef KWIN_HAS_WINDOW_INPUT_ROUTING
++namespace KWin { KWIN_EXPORT void releaseWindowInputView(SeatInterface *view); }
++#endif
++using namespace KWin;
++class Grant final : public QObject {
++    Q_OBJECT
++    std::function<bool(ClientConnection *)> available;
++#ifdef KWIN_HAS_WINDOW_INPUT_ROUTING
++    QPointer<SeatInterface> view;
++#else
++    SeatInterface &legacySeat;
++#endif
++    QByteArray agentKeymap;
++    QDBusServiceWatcher watcher;
++    QPointer<Window> target;
++    QPointer<SurfaceInterface> selectedSurface;
++    QList<QMetaObject::Connection> targetConnections;
++    QPointer<QMessageBox> picker;
++    QString owner, token;
++    QImage last;
++    struct Stroke {
++        quint32 key = 0;
++        bool shift = false;
++    };
++    std::array<Stroke, 127> printableKeys{};
++    xkb_mod_mask_t shiftMask = 0, controlMask = 0;
++    bool clicked = false;
++    quint64 generation = 0;
++
++    SeatInterface *inputSeat() const
++    {
++#ifdef KWIN_HAS_WINDOW_INPUT_ROUTING
++        return view;
++#else
++        return const_cast<SeatInterface *>(&legacySeat);
++#endif
++    }
++
++    bool acquireInput()
++    {
++#ifdef KWIN_HAS_WINDOW_INPUT_ROUTING
++        if (!view && selectedSurface && !agentKeymap.isEmpty()) {
++            view = waylandServer()->seat()->claimWindowInput(selectedSurface);
++            if (view) {
++                view->keyboard()->setKeymap(agentKeymap);
++                connect(view, &SeatInterface::windowInputEnded, this, [this] {
++                    if (view) { view = nullptr; stop(); }
++                });
++            }
++        }
++        return view;
++#else
++        return true;
++#endif
++    }
++
++    void indexPrintableKeys(xkb_keymap *keymap)
++    {
++        const auto control = xkb_keymap_mod_get_index(keymap, XKB_MOD_NAME_CTRL);
++        if (control < sizeof(controlMask)*8) controlMask = xkb_mod_mask_t(1) << control;
++        const auto shift = xkb_keymap_mod_get_index(keymap, XKB_MOD_NAME_SHIFT);
++        if (shift >= sizeof(shiftMask) * 8) return;
++        auto *state = xkb_state_new(keymap);
++        if (!state) return;
++        shiftMask = xkb_mod_mask_t(1) << shift;
++        for (bool shifted : {false, true}) {
++            xkb_state_update_mask(state, shifted ? shiftMask : 0, 0, 0, 0, 0, 0);
++            for (quint32 key = KEY_ESC; key <= KEY_SPACE; ++key) {
++                if (key == KEY_KPASTERISK) continue;
++                // XKB evdev keycodes have a fixed offset from Linux input codes.
++                const auto ch = xkb_state_key_get_utf32(state, key + 8);
++                if (ch >= 32 && ch < printableKeys.size() && !printableKeys[ch].key) {
++                    printableKeys[ch] = {key, shifted};
++                }
++            }
++        }
++        xkb_state_unref(state);
++    }
++
++public:
++    void stop() {
++        ++generation;
++        for (const auto &connection : std::as_const(targetConnections)) disconnect(connection);
++        targetConnections.clear();
++        target.clear();
++        selectedSurface.clear();
++        auto dialog = picker;
++        picker.clear();
++        if (dialog) dialog->reject();
++#ifdef KWIN_HAS_WINDOW_INPUT_ROUTING
++        if (view) {
++            auto *ending = view.data();
++            view = nullptr;
++            releaseWindowInputView(ending);
++        }
++#else
++        legacySeat.setFocusedKeyboardSurface(nullptr);
++        legacySeat.notifyPointerLeave();
++#endif
++        watcher.setWatchedServices({});
++        owner.clear(); token.clear(); last = {}; clicked = false;
++        Q_EMIT ended();
++    }
++    bool allowed() {
++        return !owner.isEmpty() && target && selectedSurface &&
++               !kwinApp()->screenLockerWatcher()->isLocked() && !target->isDeleted() &&
++               target->surface() == selectedSurface && selectedSurface->isMapped() &&
++               !target->findModal() && std::none_of(target->transients().cbegin(), target->transients().cend(),
++                   [](Window *child) { return !child->isDeleted() && child->isShown(); });
++    }
++    QImage capture()
++    {
++        return allowed() ? readWindowSurface(target, selectedSurface) : QImage();
++    }
++
++    bool hasBoundPointer() const {
++        struct Match { const SeatInterface *wanted; bool bound; } match{inputSeat(),false};
++        wl_client_for_each_resource(selectedSurface->client()->client(),[](wl_resource *r,void *data) {
++            auto &m=*static_cast<Match *>(data);
++            if (std::strcmp(wl_resource_get_class(r),"wl_pointer")==0) {
++                auto *p=PointerInterface::get(r);
++                if (p && p->seat()==m.wanted) m.bound=true;
++            }
++            return m.bound ? WL_ITERATOR_STOP : WL_ITERATOR_CONTINUE;
++        },&match);
++        return match.bound;
++    }
++    bool differentForegroundClient() const {
++        auto *active = workspace()->activeWindow();
++        return active && active->surface() && selectedSurface &&
++               active->surface()->client() != selectedSurface->client();
++    }
++
++public:
++    Grant(QObject *parent, const QString &sender, std::function<bool(ClientConnection *)> canSelect
++#ifndef KWIN_HAS_WINDOW_INPUT_ROUTING
++          , SeatInterface &legacy
++#endif
++    ) :
++                QObject(parent), available(std::move(canSelect)),
++#ifndef KWIN_HAS_WINDOW_INPUT_ROUTING
++                legacySeat(legacy),
++#endif
++                watcher(sender,QDBusConnection::sessionBus(),QDBusServiceWatcher::WatchForUnregistration), owner(sender) {
++        auto *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
++        xkb_rule_names names{};
++        names.layout = "us";
++        auto *map = ctx ? xkb_keymap_new_from_names(ctx,&names,XKB_KEYMAP_COMPILE_NO_FLAGS) : nullptr;
++        if (map) {
++            char *s = xkb_keymap_get_as_string(map,XKB_KEYMAP_FORMAT_TEXT_V1);
++            if (s) {
++                indexPrintableKeys(map);
++                agentKeymap = QByteArray(s);
++#ifndef KWIN_HAS_WINDOW_INPUT_ROUTING
++                legacySeat.keyboard()->setKeymap(agentKeymap);
++#endif
++                free(s);
++            }
++            xkb_keymap_unref(map);
++        }
++        if (ctx) xkb_context_unref(ctx);
++        connect(&watcher, &QDBusServiceWatcher::serviceUnregistered, this, [this](const QString &service) {
++            if (service == owner) stop();
++        });
++        connect(kwinApp()->screenLockerWatcher(),&ScreenLockerWatcher::aboutToLock,this,[this](){stop();});
++    }
++    bool pending() const { return picker && !target; }
++    ClientConnection *client() const { return selectedSurface ? selectedSurface->client() : nullptr; }
++    SurfaceInterface *surface() {
++#ifdef KWIN_HAS_WINDOW_INPUT_ROUTING
++        return allowed() && acquireInput() ? selectedSurface.data() : nullptr;
++#else
++        return nullptr;
++#endif
++    }
++Q_SIGNALS:
++    void ended();
++    void approved();
++public:
++    bool request(uint pid) {
++        const auto request = ++generation;
++        auto *box = new QMessageBox(QMessageBox::Question,
++            QStringLiteral("Allow window control for process %1").arg(pid),
++            "Share one window’s pixels, accessible controls, actions and input. Escape cancels.",QMessageBox::Cancel);
++        picker=box;
++        box->setAttribute(Qt::WA_DeleteOnClose);
++        box->setDefaultButton(QMessageBox::Cancel);
++        QList<Window *> eligible;
++        QHash<QString, int> titleCount;
++        for (auto *win : workspace()->windows()) {
++            if (!win->isNormalWindow() || win->isDeleted() || win->isInternal() || win->isLockScreen() ||
++                !win->surface() || !win->surface()->isMapped() ||
++                win->surface()->role() != XdgToplevelInterface::role() || !available(win->surface()->client())) continue;
++            eligible.append(win);
++            ++titleCount[win->captionNormal()];
++        }
++        struct Preview {
++            QPushButton *button;
++            QString label;
++            QImage image;
++        };
++        QList<Preview> previews;
++        for (auto *win : eligible) {
++            const auto name = win->captionNormal();
++            const auto title = name.isEmpty() ? QStringLiteral("Untitled window") : name;
++            auto *btn = box->addButton(title, QMessageBox::AcceptRole);
++            if (titleCount.value(name) > 1) {
++                const auto geometry = win->frameGeometry().toAlignedRect();
++                const QString label = QStringLiteral("%1 · %2 · (%3, %4) %5×%6")
++                    .arg(title, win->resourceClass()).arg(geometry.x()).arg(geometry.y())
++                    .arg(geometry.width()).arg(geometry.height());
++                const auto image = readWindowSurface(win, win->surface()).scaled(144, 90, Qt::KeepAspectRatio,
++                                                                       Qt::SmoothTransformation);
++                btn->setText(label);
++                if (!image.isNull()) {
++                    btn->setIcon(QIcon(QPixmap::fromImage(image)));
++                    btn->setIconSize(image.size());
++                }
++                for (const auto &other : std::as_const(previews)) {
++                    if (other.label == label && other.image == image) {
++                        for (auto *ambiguous : {btn, other.button}) {
++                            ambiguous->setEnabled(false);
++                            ambiguous->setToolTip(QStringLiteral("Move or rename one of these windows, then open the picker again."));
++                        }
++                    }
++                }
++                previews.append({btn, label, image});
++            }
++            QPointer<Window> w(win);
++            connect(btn,&QPushButton::clicked,this,[this,w,request](){
++                if (request != generation || !w || w->isDeleted() || !w->surface() || !w->surface()->isMapped() ||
++                    !available(w->surface()->client()) || kwinApp()->screenLockerWatcher()->isLocked()) return;
++                target=w; selectedSurface=w->surface();
++                targetConnections.append(connect(selectedSurface, &SurfaceInterface::unmapped, this, [this] { stop(); }));
++                QTimer::singleShot(0, this, [this,request] { if (generation == request) Q_EMIT approved(); });
++                targetConnections.append(connect(w, &Window::closed, this, [this] { stop(); }));
++                targetConnections.append(connect(w, &Window::surfaceChanged, this, [this] { stop(); }));
++            });
++        }
++        connect(box, &QMessageBox::finished, this, [this,request] {
++            QTimer::singleShot(0, this, [this,request] {
++                if (request == generation && !target) stop();
++            });
++        });
++        box->open();
++        return true;
++    }
++    QString State() {
++        return allowed() ? "approved" : (picker ? "pending" : "closed");
++    }
++    QVariantList WindowSize() {
++        if (!allowed()) return {};
++        const auto size = selectedSurface->size();
++        if (size.isEmpty() || QSizeF(size.toSize()) != size) return {};
++        return {size.toSize().width(), size.toSize().height()};
++    }
++    QVariantMap Capture() {
++        if (!allowed()) return {};
++#ifdef KWIN_HAS_WINDOW_INPUT_ROUTING
++        if (!acquireInput()) return {};
++#endif
++        last=capture(); token.clear();
++        if (last.isNull()) return {};
++        QByteArray png; QBuffer sink(&png); sink.open(QIODevice::WriteOnly);
++        if (!last.save(&sink,"PNG")) return {};
++        token=QUuid::createUuid().toString(QUuid::WithoutBraces);
++        const auto client = target->clientGeometry().translated(-target->bufferGeometry().topLeft());
++        QVariantMap frame{{"frame",token},{"width",last.width()},{"height",last.height()},{"png",png}};
++        if (QRectF(client.toRect()) == client) {
++            frame.insert("client", QVariantList{int(client.x()), int(client.y()), int(client.width()), int(client.height())});
++        }
++        return frame;
++    }
++    bool pointAt(const QString &frame,int x,int y, std::optional<QPoint> dragEnd = std::nullopt) {
++        if (!allowed() || !inputSeat() || !hasBoundPointer() || !differentForegroundClient() || token.isEmpty() || frame!=token) return false;
++        token.clear();
++        if (!last.rect().contains(x,y) || last!=capture() ||
++            selectedSurface->inputSurfaceAt(QPointF(x,y))!=selectedSurface) return false;
++        if (dragEnd) {
++            const QPoint start(x, y);
++            if (*dragEnd == start || !last.rect().contains(*dragEnd)) return false;
++            // Reject shaped windows with any input hole in the drag rectangle.
++            // The capture already requires an unscaled root with no children.
++            const QRegion bounds(QRect(start, *dragEnd).normalized());
++            if (!bounds.subtracted(selectedSurface->input()).isEmpty()) return false;
++        }
++        auto *seat = inputSeat();
++        const QPointF position(x, y);
++        seat->setTimestamp(std::chrono::duration_cast<std::chrono::microseconds>(
++            std::chrono::steady_clock::now().time_since_epoch()));
++        if (seat->focusedPointerSurface() == selectedSurface) {
++            seat->notifyPointerMotion(position);
++        } else {
++            seat->notifyPointerEnter(selectedSurface, position, QPointF());
++        }
++        return true;
++    }
++    bool Click(const QString &frame,int x,int y) {
++        clicked = false;
++        if (!pointAt(frame,x,y)) return false;
++        auto *seat = inputSeat();
++        seat->notifyPointerButton(BTN_LEFT, PointerButtonState::Pressed);
++        seat->notifyPointerFrame();
++        seat->notifyPointerButton(BTN_LEFT, PointerButtonState::Released);
++        seat->notifyPointerFrame();
++        seat->setFocusedKeyboardSurface(selectedSurface);
++        clicked=true;
++        return true;
++    }
++    bool Drag(const QString &frame, int x1, int y1, int x2, int y2) {
++        clicked = false;
++        if (!pointAt(frame,x1,y1,QPoint(x2,y2))) return false;
++        auto *seat = inputSeat();
++        seat->notifyPointerButton(BTN_LEFT,PointerButtonState::Pressed);
++        seat->notifyPointerFrame();
++        const QPointF start(x1,y1), delta(x2-x1,y2-y1);
++        const int steps = std::clamp(qCeil(std::max(std::abs(delta.x()),std::abs(delta.y())) / 8),1,32);
++        for (int step = 1; step <= steps; ++step) {
++            seat->notifyPointerMotion(start + delta * (double(step) / steps));
++            seat->notifyPointerFrame();
++        }
++        seat->notifyPointerButton(BTN_LEFT,PointerButtonState::Released);
++        seat->notifyPointerFrame();
++        return true;
++    }
++    bool Scroll(const QString &frame, int x, int y, double dx, double dy) {
++        clicked = false;
++        const auto valid = [](double steps) { return std::isfinite(steps) && std::trunc(steps) == steps && std::abs(steps) <= 10; };
++        if (!valid(dx) || !valid(dy) || (dx == 0 && dy == 0) || !pointAt(frame, x, y)) return false;
++        auto *seat = inputSeat();
++        seat->notifyPointerFrame();
++        if (dx) seat->notifyPointerAxis(Qt::Horizontal, 15 * dx, 120 * int(dx), PointerAxisSource::Wheel);
++        if (dy) seat->notifyPointerAxis(Qt::Vertical, 15 * dy, 120 * int(dy), PointerAxisSource::Wheel);
++        seat->notifyPointerFrame();
++        return true;
++    }
++    bool acceptsKeys() {
++        return allowed() && clicked && inputSeat() && inputSeat()->focusedKeyboardSurface() == selectedSurface &&
++               selectedSurface->above().isEmpty() && selectedSurface->below().isEmpty() &&
++               hasBoundPointer() && differentForegroundClient();
++    }
++    struct NamedKey { const char *name; quint32 key; quint32 modifier = 0; };
++    bool Key(const QString &chord) {
++        static constexpr NamedKey keys[] = {
++            {"Return",KEY_ENTER}, {"BackSpace",KEY_BACKSPACE}, {"Tab",KEY_TAB}, {"Escape",KEY_ESC},
++            {"Left",KEY_LEFT}, {"Right",KEY_RIGHT}, {"Up",KEY_UP}, {"Down",KEY_DOWN},
++            {"Home",KEY_HOME}, {"End",KEY_END}, {"Delete",KEY_DELETE},
++            {"Ctrl+a",KEY_A,KEY_LEFTCTRL}, {"Ctrl+z",KEY_Z,KEY_LEFTCTRL},
++            {"Shift+Left",KEY_LEFT,KEY_LEFTSHIFT}, {"Shift+Right",KEY_RIGHT,KEY_LEFTSHIFT}
++        };
++        if (!acceptsKeys()) return false;
++        const auto *key = std::find_if(std::begin(keys),std::end(keys),[&chord](const NamedKey &k){return chord == QLatin1String(k.name);});
++        if (key == std::end(keys)) return false;
++        auto *seat = inputSeat();
++        if (key->modifier) {
++            const auto mask = key->modifier == KEY_LEFTCTRL ? controlMask : shiftMask;
++            if (!mask) return false;
++            seat->notifyKeyboardKey(key->modifier,KeyboardKeyState::Pressed);
++            seat->notifyKeyboardModifiers(mask,0,0,0);
++        }
++        seat->notifyKeyboardKey(key->key,KeyboardKeyState::Pressed);
++        seat->notifyKeyboardKey(key->key,KeyboardKeyState::Released);
++        if (key->modifier) {
++            seat->notifyKeyboardKey(key->modifier,KeyboardKeyState::Released);
++            seat->notifyKeyboardModifiers(0,0,0,0);
++        }
++        return true;
++    }
++    bool UnicodeType(const QString &text) {
++        if (!acceptsKeys() || agentKeymap.isEmpty()) return false;
++        const auto chunks = prepareUnicode(text);
++        if (!chunks) return false;
++        // This seat owns only the selected client's keyboard bindings. The
++        // compositor processes the switch, key events and restore in order.
++        auto *seat = inputSeat();
++        for (const auto &chunk : *chunks) {
++            seat->keyboard()->setKeymap(chunk.map);
++            for (quint32 key : chunk.keys) {
++                seat->notifyKeyboardKey(key,KeyboardKeyState::Pressed);
++                seat->notifyKeyboardKey(key,KeyboardKeyState::Released);
++            }
++        }
++        seat->keyboard()->setKeymap(agentKeymap);
++        return true;
++    }
++    bool Type(const QString &text) {
++        if (!acceptsKeys() || text.isEmpty() || text.size()>256) return false;
++        QList<Stroke> sequence;
++        for (QChar ch : text) {
++            const auto value = ch.unicode();
++            if (value >= printableKeys.size() || !printableKeys[value].key) return false;
++            sequence.append(printableKeys[value]);
++        }
++        auto *seat = inputSeat();
++        auto setShift = [this, seat](bool pressed) {
++            seat->notifyKeyboardKey(KEY_LEFTSHIFT, pressed ? KeyboardKeyState::Pressed : KeyboardKeyState::Released);
++            seat->notifyKeyboardModifiers(pressed ? shiftMask : 0, 0, 0, 0);
++        };
++        bool shifted = false;
++        for (const auto stroke : sequence) {
++            if (stroke.shift != shifted) {
++                shifted = stroke.shift;
++                setShift(shifted);
++            }
++            seat->notifyKeyboardKey(stroke.key, KeyboardKeyState::Pressed);
++            seat->notifyKeyboardKey(stroke.key, KeyboardKeyState::Released);
++        }
++        if (shifted) setShift(false);
++        return true;
++    }
++};
++
++class Control final : public Plugin, protected QDBusContext {
++    Q_OBJECT
++    Q_CLASSINFO("D-Bus Interface", "org.example.KWin.WindowControlTrial")
++    QHash<QString, Grant *> grants;
++    QPointer<QPushButton> stopControl;
++    GtkMetadata metadata;
++#ifndef KWIN_HAS_WINDOW_INPUT_ROUTING
++    SeatInterface legacy{waylandServer()->display(),QStringLiteral("window-control-trial")};
++#endif
++
++    Grant *current() const { return calledFromDBus() ? grants.value(message().service()) : nullptr; }
++    void stopAll() { const auto copy = grants.values(); for (auto *grant : copy) grant->stop(); }
++    void showStop()
++    {
++        if (stopControl) return;
++        auto *button = new QPushButton(QStringLiteral("Stop window control"));
++        stopControl = button;
++        button->setWindowFlags(Qt::Tool | Qt::FramelessWindowHint |
++                               Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus);
++        button->setAttribute(Qt::WA_ShowWithoutActivating);
++        button->setFocusPolicy(Qt::NoFocus);
++        button->adjustSize();
++        if (auto *screen = QGuiApplication::primaryScreen()) {
++            const auto area = screen->availableGeometry();
++            button->move(area.right() - button->width() - 12, area.bottom() - button->height() - 12);
++        }
++        connect(button, &QPushButton::clicked, this, [this] { stopAll(); });
++        button->show();
++    }
++
++    static QStringList enabledActions(const QDBusMessage &reply) {
++        if (reply.type() != QDBusMessage::ReplyMessage || reply.signature() != "a{s(bgav)}") return {};
++        const auto map = reply.arguments().at(0).value<QDBusArgument>();
++        QStringList names;
++        map.beginMap();
++        while (!map.atEnd()) {
++            QString name;
++            bool enabled = false;
++            QDBusSignature parameter;
++            QVariantList state;
++            map.beginMapEntry();
++            map >> name;
++            map.beginStructure(); map >> enabled >> parameter >> state; map.endStructure();
++            map.endMapEntry();
++            if (enabled && parameter.signature().isEmpty() && !name.startsWith("app.")) names.append(name);
++        }
++        map.endMap();
++        names.sort();
++        return names;
++    }
++    void queryActions(const QString &name, bool activate) {
++        QPointer<Grant> grant = current();
++        const auto target = metadata.target(grant ? grant->surface() : nullptr, false);
++        if (target.first.isEmpty()) return;
++        const auto request = message();
++        const auto bus = connection();
++        setDelayedReply(true);
++        auto describe = QDBusMessage::createMethodCall(target.first,target.second,"org.gtk.Actions","DescribeAll");
++        describe.setAutoStartService(false);
++        auto *pending = new QDBusPendingCallWatcher(bus.asyncCall(describe, 1500),this);
++        connect(pending, &QDBusPendingCallWatcher::finished, this, [this,grant,target,bus,request,name,activate,pending] {
++            pending->deleteLater();
++            const bool valid = grant && metadata.target(grant->surface(),false) == target;
++            const auto names = valid ? enabledActions(pending->reply()) : QStringList();
++            if (!activate) { bus.send(request.createReply(QVariant(names))); return; }
++            if (!names.contains(name)) { bus.send(request.createReply(false)); return; }
++            // Queue the call during this event, after rechecking the grant. A
++            // Stop processed first cancels it; previously submitted calls may finish.
++            auto invoke = QDBusMessage::createMethodCall(target.first,target.second,"org.gtk.Actions","Activate");
++            invoke.setAutoStartService(false);
++            invoke << name << QVariantList{} << QVariantMap{};
++            auto *result = new QDBusPendingCallWatcher(bus.asyncCall(invoke,1500),this);
++            connect(result,&QDBusPendingCallWatcher::finished,this,[result,bus,request] {
++                bus.send(request.createReply(!result->isError())); result->deleteLater();
++            });
++        });
++    }
++public:
++    Control() {
++#ifdef KWIN_HAS_WINDOW_INPUT_ROUTING
++        waylandServer()->seat()->enableWindowInputRouting();
++#else
++        legacy.setHasPointer(true); legacy.setHasKeyboard(true);
++#endif
++        QDBusConnection::sessionBus().registerObject("/WindowControlTrial", this, QDBusConnection::ExportAllSlots);
++    }
++    ~Control() override {
++        QDBusConnection::sessionBus().unregisterObject("/WindowControlTrial");
++        stopAll();
++    }
++public Q_SLOTS:
++    bool Request() {
++        if (!calledFromDBus() || kwinApp()->screenLockerWatcher()->isLocked()) return false;
++        const auto sender = message().service();
++        if (grants.contains(sender)) return false;
++#ifndef KWIN_HAS_WINDOW_INPUT_ROUTING
++        if (!grants.isEmpty()) return false;
++#endif
++        for (auto *grant : std::as_const(grants)) if (grant->pending()) return false;
++        const auto pid = connection().interface()->servicePid(sender);
++        if (!pid.isValid() || !pid.value()) return false;
++        auto *grant = new Grant(this, sender, [this](ClientConnection *client) {
++            for (auto *other : std::as_const(grants)) if (other->client() == client) return false;
++            return true;
++        }
++#ifndef KWIN_HAS_WINDOW_INPUT_ROUTING
++        ,legacy
++#endif
++        );
++        grants.insert(sender, grant);
++        connect(grant, &Grant::approved, this, [this] { showStop(); });
++        connect(grant, &Grant::ended, this, [this, sender, grant] {
++            if (grants.value(sender) != grant) return;
++            grants.remove(sender);
++            grant->deleteLater();
++            for (auto *other : std::as_const(grants)) if (other->client()) return;
++            if (stopControl) {stopControl->hide(); stopControl->deleteLater(); stopControl = nullptr;}
++        });
++        return grant->request(pid.value());
++    }
++    QString State() { auto *g = current(); return g ? g->State() : QStringLiteral("closed"); }
++    QVariantList WindowSize() { auto *g = current(); return g ? g->WindowSize() : QVariantList{}; }
++    QVariantMap Capture() { auto *g = current(); return g ? g->Capture() : QVariantMap{}; }
++    bool Click(const QString &frame, int x, int y) { auto *g = current(); return g && g->Click(frame,x,y); }
++    bool Drag(const QString &frame,int x1,int y1,int x2,int y2) { auto *g = current(); return g && g->Drag(frame,x1,y1,x2,y2); }
++    bool Scroll(const QString &frame,int x,int y,double dx,double dy) { auto *g = current(); return g && g->Scroll(frame,x,y,dx,dy); }
++    bool Key(const QString &chord) { auto *g = current(); return g && g->Key(chord); }
++    bool UnicodeType(const QString &text) {
++        auto *grant = current();
++        if (!grant || text.size() > 512) return false;
++        const bool supplementary = std::any_of(text.cbegin(), text.cend(), [](QChar c){ return c.isHighSurrogate(); });
++        if (supplementary && metadata.target(grant->surface(), true).first.isEmpty()) return false;
++        return grant->UnicodeType(text);
++    }
++    bool Type(const QString &text) { auto *g = current(); return g && g->Type(text); }
++    void Stop() { if (auto *g = current()) g->stop(); }
++    QStringList WindowActions() { if (current()) queryActions({},false); return {}; }
++    bool ActivateWindowAction(const QString &name) { if (current() && !name.isEmpty()) queryActions(name,true); return false; }
++    QString SemanticTarget(QString &path) { auto *g = current(); auto id = metadata.target(g ? g->surface() : nullptr, false); path = id.second; return id.first; }
++    QString AccessibleTarget(QString &path) { auto *g = current(); auto id = metadata.target(g ? g->surface() : nullptr, true); path = id.second; return id.first; }
++};
++class Factory final : public PluginFactory {
++    Q_OBJECT
++    Q_PLUGIN_METADATA(IID PluginFactory_iid FILE "metadata.json")
++    Q_INTERFACES(KWin::PluginFactory)
++public:
++    std::unique_ptr<Plugin> create() const override {
++        if (!waylandServer() || !waylandServer()->seat() || !workspace()) return nullptr;
++#ifdef KWIN_HAS_WINDOW_INPUT_ROUTING
++        if (qEnvironmentVariable("NATIVE_WINDOW_CONTROL") == "1") {
++            return std::make_unique<Control>();
++        }
++#endif
++        const auto args = QCoreApplication::arguments();
++        const bool privateTrial = qEnvironmentVariable("NATIVE_WINDOW_CONTROL_TRIAL") == "1" &&
++            qEnvironmentVariable("WAYLAND_DISPLAY") == "wayland-kde-lab" &&
++            (args.contains("--virtual") || args.contains("--x11-display"));
++        if (!privateTrial) return nullptr;
++        return std::make_unique<Control>();
++    }
++};
++#include "control.moc"
+diff --git a/src/plugins/windowcontrol/gtkmetadata.cpp b/src/plugins/windowcontrol/gtkmetadata.cpp
+new file mode 100644
+index 0000000000..239e65199c
+--- /dev/null
++++ b/src/plugins/windowcontrol/gtkmetadata.cpp
+@@ -0,0 +1,209 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#include "gtkmetadata.h"
++#include "gtk-shell-server.h"
++#include <wayland/clientconnection.h>
++#include <wayland/display.h>
++#include <wayland/seat.h>
++#include <wayland/surface.h>
++#include <wayland_server.h>
++#include <window.h>
++#include <workspace.h>
++#include <options.h>
++#include <xdgactivationv1.h>
++#include <QApplication>
++#include <QDBusConnectionInterface>
++#include <QDBusReply>
++#include <QPointer>
++#include <QRegularExpression>
++#include <QSet>
++#include <array>
++
++using namespace KWin;
++using Target = GtkMetadata::Target;
++namespace {
++struct Entry;
++struct Identity {
++    Target value;
++    bool conflicted = false;
++    void publish(Target next) {
++        if (next == value) return;
++        if (!value.first.isEmpty()) conflicted = true;
++        value = std::move(next);
++    }
++};
++}
++struct GtkMetadata::Registry {
++    wl_global *global = nullptr;
++    QSet<wl_resource *> shells, resources;
++    QMultiHash<SurfaceInterface *, Entry *> bySurface;
++    const QString connectionName = QStringLiteral("kwin-window-control-atspi");
++};
++namespace {
++struct Entry : QObject {
++    GtkMetadata::Registry *registry;
++    wl_resource *resource;
++    QPointer<SurfaceInterface> surface;
++    Identity action, accessible;
++    bool modal = false;
++    Entry(GtkMetadata::Registry *r, wl_resource *handle, SurfaceInterface *s)
++        : registry(r), resource(handle), surface(s) {
++        registry->resources.insert(resource);
++        registry->bySurface.insert(s, this);
++        connect(s, &QObject::destroyed, this, [this,s] {registry->bySurface.remove(s,this);});
++    }
++    ~Entry() override {
++        registry->resources.remove(resource);
++        if (surface) registry->bySurface.remove(surface, this);
++    }
++    Window *window() const { return surface ? waylandServer()->findWindow(surface) : nullptr; }
++};
++Entry *entry(wl_resource *resource) { return static_cast<Entry *>(wl_resource_get_user_data(resource)); }
++void configure(Entry *e, Window *w) {
++    // GTK uses these edge hints for client-side resize handles. XDG configures
++    // continue to carry maximized, tiled, fullscreen and activation states.
++    const auto tile = w->quickTileMode();
++    const std::array<QuickTileFlag,4> flags{QuickTileFlag::Top, QuickTileFlag::Right, QuickTileFlag::Bottom, QuickTileFlag::Left};
++    uint32_t states[5] = {}, edges[4] = {};
++    size_t ns = 0, ne = 0;
++    if (tile != QuickTileMode()) states[ns++] = GTK_SURFACE1_STATE_TILED;
++    for (size_t i = 0; i < flags.size(); ++i) {
++        if (tile.testFlag(flags[i])) {
++            if (wl_resource_get_version(e->resource) >= 2) states[ns++] = GTK_SURFACE1_STATE_TILED_TOP + i;
++        } else if (w->isResizable() && !w->isFullScreen() && w->maximizeMode() == MaximizeRestore) {
++            edges[ne++] = GTK_SURFACE1_EDGE_CONSTRAINT_RESIZABLE_TOP + i;
++        }
++    }
++    wl_array stateArray{ns * sizeof(uint32_t), sizeof(states), states};
++    gtk_surface1_send_configure(e->resource, &stateArray);
++    if (wl_resource_get_version(e->resource) >= 2) {
++        wl_array edgeArray{ne * sizeof(uint32_t), sizeof(edges), edges};
++        gtk_surface1_send_configure_edges(e->resource, &edgeArray);
++    }
++}
++void bindWindow(Entry *e, Window *w) {
++    if (!e->surface || w->surface() != e->surface) return;
++    if (e->modal) w->setModal(true);
++    auto update = [e,w] { configure(e,w); };
++    QObject::connect(w, &Window::quickTileModeChanged, e, update);
++    QObject::connect(w, &Window::frameGeometryChanged, e, update);
++    configure(e, w);
++}
++void properties(wl_client *, wl_resource *r, const char *, const char *, const char *, const char *path, const char *appPath, const char *name) {
++    const QString app = QString::fromUtf8(appPath), window = QString::fromUtf8(path);
++    const auto prefix = app + QStringLiteral("/window/");
++    static const QRegularExpression id(QStringLiteral("\\A[0-9]+\\z"));
++    const bool windowPath = !app.isEmpty() && window.startsWith(prefix) && id.match(window.mid(prefix.size())).hasMatch();
++    entry(r)->action.publish(windowPath ? Target{QString::fromUtf8(name),window} : Target{});
++}
++void identity(wl_client *, wl_resource *r, const char *name, const char *path) {
++    entry(r)->accessible.publish({QString::fromUtf8(name),QString::fromUtf8(path)});
++}
++void modal(wl_resource *r, bool value) {
++    auto *e = entry(r); e->modal = value;
++    if (auto *w = e->window()) w->setModal(value);
++}
++void present(wl_client *,wl_resource *r,uint32_t) { if (auto *w = entry(r)->window()) w->demandAttention(); }
++void focus(wl_client *,wl_resource *r,const char *token) {
++    auto *e = entry(r);
++    if (!e->surface || !token || !*token) return;
++#ifdef KWIN_HAS_WINDOW_INPUT_ROUTING
++    if (SeatInterface::windowInputOwnsClient(e->surface->client()->client())) return;
++#endif
++    waylandServer()->xdgActivationIntegration()->activateSurface(e->surface, QString::fromUtf8(token));
++}
++void gesture(wl_client *,wl_resource *r,uint32_t serial,wl_resource *seatResource,uint32_t gesture) {
++    auto *e = entry(r); auto *w = e->window(); auto *seat = waylandServer()->seat();
++    if (!w || SeatInterface::get(seatResource) != seat || seat->focusedPointerSurface() != e->surface || !seat->hasImplicitPointerGrab(serial)) return;
++#ifdef KWIN_HAS_WINDOW_INPUT_ROUTING
++    if (SeatInterface::rejectsWindowInputSerial(e->surface->client()->client(),serial)) return;
++#endif
++    switch (gesture) {
++    case GTK_SURFACE1_GESTURE_DOUBLE_CLICK: workspace()->performWindowOperation(w,options->operationTitlebarDblClick()); break;
++    case GTK_SURFACE1_GESTURE_RIGHT_CLICK: w->performMousePressCommand(w->isActive() ? options->commandActiveTitlebar3() : options->commandInactiveTitlebar3(),seat->pointerPos()); break;
++    case GTK_SURFACE1_GESTURE_MIDDLE_CLICK: w->performMousePressCommand(w->isActive() ? options->commandActiveTitlebar2() : options->commandInactiveTitlebar2(),seat->pointerPos()); break;
++    default: wl_resource_post_error(r,GTK_SURFACE1_ERROR_INVALID_GESTURE,"Unknown titlebar gesture");
++    }
++}
++const struct gtk_surface1_interface surfaceImplementation = {
++    properties, [](wl_client *,wl_resource *r){ modal(r,true); }, [](wl_client *,wl_resource *r){ modal(r,false); },
++    present, focus, [](wl_client *,wl_resource *r){wl_resource_destroy(r);}, gesture, identity
++};
++void getSurface(wl_client *client,wl_resource *shell,uint32_t id,wl_resource *wlSurface) {
++    auto *surface = SurfaceInterface::get(wlSurface);
++    if (!surface || surface->client()->client() != client) {wl_resource_post_error(shell,WL_DISPLAY_ERROR_INVALID_OBJECT,"Invalid GTK surface"); return;}
++    auto *r = wl_resource_create(client,&gtk_surface1_interface,wl_resource_get_version(shell),id);
++    if (!r) {wl_client_post_no_memory(client); return;}
++    auto *e = new Entry(static_cast<GtkMetadata::Registry *>(wl_resource_get_user_data(shell)),r,surface);
++    wl_resource_set_implementation(r,&surfaceImplementation,e,[](wl_resource *r){delete entry(r);});
++    if (auto *w = e->window()) bindWindow(e,w);
++    else QObject::connect(workspace(), &Workspace::windowAdded, e, [e](Window *w){bindWindow(e,w);});
++}
++const struct gtk_shell1_interface shellImplementation = {
++    getSurface, [](wl_client *,wl_resource *,const char *){},
++    [](wl_client *,wl_resource *,wl_resource *){ QApplication::beep(); }, [](wl_client *,wl_resource *,const char *){}
++};
++void bind(wl_client *client,void *data,uint32_t version,uint32_t id) {
++    auto *registry = static_cast<GtkMetadata::Registry *>(data);
++    auto *r = wl_resource_create(client,&gtk_shell1_interface,std::min(version,7u),id);
++    if (!r) {wl_client_post_no_memory(client); return;}
++    registry->shells.insert(r);
++    wl_resource_set_implementation(r,&shellImplementation,registry,[](wl_resource *r){static_cast<GtkMetadata::Registry *>(wl_resource_get_user_data(r))->shells.remove(r);});
++    gtk_shell1_send_capabilities(r,0);
++}
++}
++namespace {
++struct RegistryLifetime : wl_listener {
++    GtkMetadata::Registry registry;
++};
++void displayEnded(wl_listener *listener, void *) {
++    auto *life = static_cast<RegistryLifetime *>(listener);
++    if (life->registry.global) wl_global_destroy(life->registry.global);
++    QDBusConnection::disconnectFromBus(life->registry.connectionName);
++    wl_list_remove(&life->link);
++    delete life;
++}
++}
++GtkMetadata::GtkMetadata() {
++#ifdef KWIN_HAS_WINDOW_INPUT_ROUTING
++    // GTK clients retain these Wayland objects until they close. Tie them to
++    // the display lifetime so unloading the controller cannot disconnect apps.
++    wl_display *display = *waylandServer()->display();
++    if (auto *l = wl_display_get_destroy_listener(display,displayEnded)) {
++        registry = &static_cast<RegistryLifetime *>(l)->registry;
++    } else {
++        auto *life = new RegistryLifetime{};
++        life->notify = displayEnded;
++        wl_display_add_destroy_listener(display,life);
++        registry = &life->registry;
++        registry->global = wl_global_create(display,&gtk_shell1_interface,7,registry,bind);
++    }
++#endif
++}
++GtkMetadata::~GtkMetadata() = default;
++Target GtkMetadata::target(SurfaceInterface *surface, bool accessibility) {
++    if (!registry || !surface || !surface->isMapped() || registry->bySurface.count(surface) != 1) return {};
++    auto *e = registry->bySurface.value(surface);
++    const auto &id = accessibility ? e->accessible : e->action;
++    if (id.conflicted || !id.value.first.startsWith(u':')) return {};
++    static const QRegularExpression path(QStringLiteral("\\A/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\\z"));
++    if (!path.match(id.value.second).hasMatch()) return {};
++    for (auto *other : std::as_const(registry->bySurface)) {
++        if (other == e || !other->surface || !other->surface->isMapped() ||
++            other->surface->client()->processId() != surface->client()->processId()) continue;
++        const auto &peerId = accessibility ? other->accessible : other->action;
++        if (peerId.value == id.value) return {};
++    }
++    auto bus = QDBusConnection::sessionBus();
++    if (accessibility) {
++        bus = QDBusConnection(registry->connectionName);
++        if (!bus.isConnected()) {
++            auto get = QDBusMessage::createMethodCall("org.a11y.Bus","/org/a11y/bus","org.a11y.Bus","GetAddress");
++            QDBusReply<QString> address = QDBusConnection::sessionBus().call(get,QDBus::Block,500);
++            if (!address.isValid() || address.value().isEmpty()) return {};
++            bus = QDBusConnection::connectToBus(address.value(),registry->connectionName);
++        }
++    }
++    if (!bus.isConnected() || !bus.interface()) return {};
++    auto pid = bus.interface()->servicePid(id.value.first);
++    return pid.isValid() && pid.value() && pid.value() == uint(surface->client()->processId()) ? id.value : Target{};
++}
+diff --git a/src/plugins/windowcontrol/gtkmetadata.h b/src/plugins/windowcontrol/gtkmetadata.h
+new file mode 100644
+index 0000000000..f961daeb1e
+--- /dev/null
++++ b/src/plugins/windowcontrol/gtkmetadata.h
+@@ -0,0 +1,17 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#pragma once
++
++#include <QPair>
++#include <QString>
++
++namespace KWin { class SurfaceInterface; }
++class GtkMetadata {
++public:
++    using Target = QPair<QString, QString>;
++    GtkMetadata();
++    ~GtkMetadata();
++    Target target(KWin::SurfaceInterface *surface, bool accessibility);
++    struct Registry;
++private:
++    Registry *registry = nullptr;
++};
+diff --git a/src/plugins/windowcontrol/metadata.json b/src/plugins/windowcontrol/metadata.json
+new file mode 100644
+index 0000000000..491339b64b
+--- /dev/null
++++ b/src/plugins/windowcontrol/metadata.json
+@@ -0,0 +1 @@
++{"KPlugin":{"EnabledByDefault":false}}
+diff --git a/src/plugins/windowcontrol/protocol/gtk-shell.xml b/src/plugins/windowcontrol/protocol/gtk-shell.xml
+new file mode 100644
+index 0000000000..f514478471
+--- /dev/null
++++ b/src/plugins/windowcontrol/protocol/gtk-shell.xml
+@@ -0,0 +1,116 @@
++<protocol name="gtk">
++
++  <interface name="gtk_shell1" version="7">
++    <description summary="gtk specific extensions">
++      gtk_shell is a protocol extension providing additional features for
++      clients implementing it.
++    </description>
++
++    <enum name="capability">
++      <entry name="global_app_menu" value="1"/>
++      <entry name="global_menu_bar" value="2"/>
++      <entry name="desktop_icons" value="3"/>
++    </enum>
++
++    <event name="capabilities">
++      <arg name="capabilities" type="uint"/>
++    </event>
++
++    <request name="get_gtk_surface">
++      <arg name="gtk_surface" type="new_id" interface="gtk_surface1"/>
++      <arg name="surface" type="object" interface="wl_surface"/>
++    </request>
++
++    <request name="set_startup_id">
++      <arg name="startup_id" type="string" allow-null="true"/>
++    </request>
++
++    <request name="system_bell">
++      <arg name="surface" type="object" interface="gtk_surface1" allow-null="true"/>
++    </request>
++
++    <!-- Version 3 additions -->
++    <request name="notify_launch" since="3">
++      <arg name="startup_id" type="string"/>
++    </request>
++
++    <!-- Version 6 does not add new API, but asserts that surface offsets are implemented -->
++  </interface>
++
++  <interface name="gtk_surface1" version="7">
++    <request name="set_dbus_properties">
++      <arg name="application_id" type="string" allow-null="true"/>
++      <arg name="app_menu_path" type="string" allow-null="true"/>
++      <arg name="menubar_path" type="string" allow-null="true"/>
++      <arg name="window_object_path" type="string" allow-null="true"/>
++      <arg name="application_object_path" type="string" allow-null="true"/>
++      <arg name="unique_bus_name" type="string" allow-null="true"/>
++    </request>
++
++    <request name="set_modal"/>
++    <request name="unset_modal"/>
++
++    <request name="present">
++      <arg name="time" type="uint"/>
++    </request>
++
++    <!-- Version 2 additions -->
++
++    <enum name="state">
++      <entry name="tiled" value="1"/>
++
++      <entry name="tiled_top" value="2" since="2" />
++      <entry name="tiled_right" value="3" since="2" />
++      <entry name="tiled_bottom" value="4" since="2" />
++      <entry name="tiled_left" value="5"  since="2" />
++    </enum>
++
++    <enum name="edge_constraint" since="2">
++      <entry name="resizable_top" value="1"/>
++      <entry name="resizable_right" value="2"/>
++      <entry name="resizable_bottom" value="3"/>
++      <entry name="resizable_left" value="4"/>
++    </enum>
++
++    <event name="configure">
++      <arg name="states" type="array"/>
++    </event>
++
++    <event name="configure_edges" since="2">
++      <arg name="constraints" type="array"/>
++    </event>
++
++    <!-- Version 3 additions -->
++    <request name="request_focus" since="3">
++      <arg name="startup_id" type="string" allow-null="true"/>
++    </request>
++
++    <!-- Version 4 additions -->
++    <request name="release" type="destructor" since="4"/>
++
++    <!-- Version 5 additions -->
++    <enum name="gesture" since="5">
++      <entry name="double_click" value="1"/>
++      <entry name="right_click" value="2"/>
++      <entry name="middle_click" value="3"/>
++    </enum>
++
++    <enum name="error" since="5">
++      <entry name="invalid_gesture" value="0"/>
++    </enum>
++
++    <request name="titlebar_gesture" since="5">
++      <arg name="serial" type="uint"/>
++      <arg name="seat" type="object" interface="wl_seat"/>
++      <arg name="gesture" type="uint" enum="gesture"/>
++    </request>
++
++    <!-- Version 6 does not add new API, but asserts that surface offsets are implemented -->
++
++    <request name="set_a11y_properties" since="7">
++      <arg name="a11y_dbus_name" type="string" />
++      <arg name="toplevel_object_path" type="string" />
++    </request>
++  </interface>
++
++</protocol>
+diff --git a/src/plugins/windowcontrol/unicodeinput.cpp b/src/plugins/windowcontrol/unicodeinput.cpp
+new file mode 100644
+index 0000000000..7625731b1a
+--- /dev/null
++++ b/src/plugins/windowcontrol/unicodeinput.cpp
+@@ -0,0 +1,84 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#include "unicodeinput.h"
++
++#include <algorithm>
++#include <array>
++#include <cstdlib>
++#include <memory>
++#include <linux/input-event-codes.h>
++#include <xkbcommon/xkbcommon.h>
++
++namespace {
++struct Key {
++    const char *name;
++    quint32 evdev;
++};
++constexpr std::array<Key,26> keys{{
++    {"AD01",KEY_Q}, {"AD02",KEY_W}, {"AD03",KEY_E}, {"AD04",KEY_R}, {"AD05",KEY_T},
++    {"AD06",KEY_Y}, {"AD07",KEY_U}, {"AD08",KEY_I}, {"AD09",KEY_O}, {"AD10",KEY_P},
++    {"AC01",KEY_A}, {"AC02",KEY_S}, {"AC03",KEY_D}, {"AC04",KEY_F}, {"AC05",KEY_G},
++    {"AC06",KEY_H}, {"AC07",KEY_J}, {"AC08",KEY_K}, {"AC09",KEY_L},
++    {"AB01",KEY_Z}, {"AB02",KEY_X}, {"AB03",KEY_C}, {"AB04",KEY_V}, {"AB05",KEY_B},
++    {"AB06",KEY_N}, {"AB07",KEY_M}
++}};
++
++QByteArray compileMap(xkb_context *context, const QList<char32_t> &symbols)
++{
++    QByteArray source = R"XKB(xkb_keymap {
++        xkb_keycodes { include "evdev+aliases(qwerty)" };
++        xkb_types { include "complete" };
++        xkb_compatibility { include "complete" };
++        xkb_symbols {
++    )XKB";
++    for (qsizetype i = 0; i < symbols.size(); ++i) {
++        source += "key <" + QByteArray(keys[i].name) + "> { type=\"ONE_LEVEL\", [ U" +
++                  QByteArray::number(quint32(symbols[i]),16).rightJustified(4,'0') + " ] };\n";
++    }
++    source += "}; };";
++    std::unique_ptr<xkb_keymap,decltype(&xkb_keymap_unref)> map(
++        xkb_keymap_new_from_string(context,source.constData(),XKB_KEYMAP_FORMAT_TEXT_V1,XKB_KEYMAP_COMPILE_NO_FLAGS),
++        &xkb_keymap_unref);
++    if (!map) return {};
++    std::unique_ptr<xkb_state,decltype(&xkb_state_unref)> state(xkb_state_new(map.get()),&xkb_state_unref);
++    if (!state) return {};
++    for (qsizetype i = 0; i < symbols.size(); ++i) {
++        if (xkb_state_key_get_utf32(state.get(),keys[i].evdev + 8) != symbols[i]) return {};
++    }
++    std::unique_ptr<char,decltype(&std::free)> serialized(
++        xkb_keymap_get_as_string(map.get(),XKB_KEYMAP_FORMAT_TEXT_V1), &std::free);
++    return QByteArray(serialized.get());
++}
++}
++
++std::optional<QList<UnicodeKeyChunk>> prepareUnicode(const QString &text)
++{
++    if (text.isEmpty() || text.size() > 512 || !text.isValidUtf16()) return std::nullopt;
++    const auto characters = text.toUcs4();
++    if (characters.size() > 256) return std::nullopt;
++    std::unique_ptr<xkb_context,decltype(&xkb_context_unref)> context(
++        xkb_context_new(XKB_CONTEXT_NO_FLAGS), &xkb_context_unref);
++    if (!context) return std::nullopt;
++    QList<UnicodeKeyChunk> chunks;
++    QList<char32_t> symbols;
++    UnicodeKeyChunk chunk;
++    for (char32_t character : characters) {
++        if (!QChar::isPrint(character) || (QChar::isSpace(character) && character != U' ')) return std::nullopt;
++        auto index = symbols.indexOf(character);
++        if (index < 0) {
++            if (symbols.size() == keys.size()) {
++                chunk.map = compileMap(context.get(),symbols);
++                if (chunk.map.isEmpty()) return std::nullopt;
++                chunks.append(std::move(chunk));
++                chunk = {};
++                symbols.clear();
++            }
++            index = symbols.size();
++            symbols.append(character);
++        }
++        chunk.keys.append(keys[index].evdev);
++    }
++    chunk.map = compileMap(context.get(),symbols);
++    if (chunk.map.isEmpty()) return std::nullopt;
++    chunks.append(std::move(chunk));
++    return chunks;
++}
+diff --git a/src/plugins/windowcontrol/unicodeinput.h b/src/plugins/windowcontrol/unicodeinput.h
+new file mode 100644
+index 0000000000..2ef9431388
+--- /dev/null
++++ b/src/plugins/windowcontrol/unicodeinput.h
+@@ -0,0 +1,15 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#pragma once
++
++#include <QByteArray>
++#include <QList>
++#include <QString>
++#include <optional>
++
++struct UnicodeKeyChunk {
++    QByteArray map;
++    QList<quint32> keys;
++};
++
++// Prepare every map and key before changing the selected client's keyboard.
++std::optional<QList<UnicodeKeyChunk>> prepareUnicode(const QString &text);

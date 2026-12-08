@@ -1,0 +1,126 @@
+From 32285ccdf566ac22efb3b0701a44602e32d63446 Mon Sep 17 00:00:00 2001
+From: Moses Mrima <49630607+mosesmrima@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 12:00:00 +0000
+Subject: [PATCH 1/7] wayland/gtk-shell: Add gtk_surface1.set_a11y_properties
+ (version 7)
+
+Let a client publish the unique accessibility-bus name and object path
+of the AT-SPI root that belongs to a toplevel surface. The compositor
+only stores well-formed values (unique bus name, non-root object path,
+bounded length) and never trusts them on their own: a consumer must
+still compare the bus peer credentials with the Wayland client.
+
+This gives a trusted window picker a way to bind one user choice to
+both the pixels of a window and its accessibility subtree, instead of
+guessing from titles or PIDs, which several windows can share.
+
+The matching client side is a small GTK change that calls the request
+from its Wayland toplevel once the AT-SPI root is registered.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/wayland/meta-wayland-gtk-shell.c | 23 ++++++++++++++++++++++-
+ src/wayland/meta-wayland-versions.h  |  2 +-
+ src/wayland/protocol/gtk-shell.xml   |  8 ++++++--
+ 3 files changed, 29 insertions(+), 4 deletions(-)
+
+diff --git a/src/wayland/meta-wayland-gtk-shell.c b/src/wayland/meta-wayland-gtk-shell.c
+index 8a82d3507..25b1799e4 100644
+--- a/src/wayland/meta-wayland-gtk-shell.c
++++ b/src/wayland/meta-wayland-gtk-shell.c
+@@ -37,6 +37,8 @@ typedef struct _MetaWaylandGtkSurface
+ {
+   struct wl_resource *resource;
+   MetaWaylandSurface *surface;
++  char *a11y_owner;
++  char *a11y_path;
+   gboolean is_modal;
+   gulong configure_handler_id;
+ } MetaWaylandGtkSurface;
+@@ -66,6 +68,8 @@ gtk_surface_destructor (struct wl_resource *resource)
+                               gtk_surface->surface);
+     }
+ 
++  g_free (gtk_surface->a11y_owner);
++  g_free (gtk_surface->a11y_path);
+   g_free (gtk_surface);
+ }
+ 
+@@ -312,6 +316,22 @@ gtk_surface_titlebar_gesture (struct wl_client   *client,
+     }
+ }
+ 
++static void
++gtk_surface_set_a11y_properties (struct wl_client   *client,
++                                 struct wl_resource *resource,
++                                 const char         *owner,
++                                 const char         *path)
++{
++  MetaWaylandGtkSurface *gtk_surface = wl_resource_get_user_data (resource);
++  if (!gtk_surface->surface)
++    return;
++  gboolean valid = strlen (owner) <= 255 && strlen (path) <= 4096 &&
++                   g_dbus_is_unique_name (owner) && g_variant_is_object_path (path) &&
++                   strcmp (path, "/") != 0;
++  g_set_str (&gtk_surface->a11y_owner, valid ? owner : NULL);
++  g_set_str (&gtk_surface->a11y_path, valid ? path : NULL);
++}
++
+ static void
+ gtk_surface_release (struct wl_client   *client,
+                      struct wl_resource *resource)
+@@ -326,7 +346,8 @@ static const struct gtk_surface1_interface meta_wayland_gtk_surface_interface =
+   gtk_surface_present,
+   gtk_surface_request_focus,
+   gtk_surface_release,
+-  gtk_surface_titlebar_gesture
++  gtk_surface_titlebar_gesture,
++  gtk_surface_set_a11y_properties,
+ };
+ 
+ static void
+diff --git a/src/wayland/meta-wayland-versions.h b/src/wayland/meta-wayland-versions.h
+index b928f912c..c83836c9f 100644
+--- a/src/wayland/meta-wayland-versions.h
++++ b/src/wayland/meta-wayland-versions.h
+@@ -38,7 +38,7 @@
+ #define META_WL_SEAT_VERSION                8
+ #define META_WL_OUTPUT_VERSION              4
+ #define META_XSERVER_VERSION                1
+-#define META_GTK_SHELL1_VERSION             6
++#define META_GTK_SHELL1_VERSION             7
+ #define META_WL_SUBCOMPOSITOR_VERSION       1
+ #define META_ZWP_POINTER_GESTURES_V1_VERSION 3
+ #define META_ZXDG_EXPORTER_V1_VERSION       1
+diff --git a/src/wayland/protocol/gtk-shell.xml b/src/wayland/protocol/gtk-shell.xml
+index 3629fb41e..b68b61b08 100644
+--- a/src/wayland/protocol/gtk-shell.xml
++++ b/src/wayland/protocol/gtk-shell.xml
+@@ -1,6 +1,6 @@
+ <protocol name="gtk">
+ 
+-  <interface name="gtk_shell1" version="6">
++  <interface name="gtk_shell1" version="7">
+     <description summary="gtk specific extensions">
+       gtk_shell is a protocol extension providing additional features for
+       clients implementing it.
+@@ -37,7 +37,7 @@
+     <!-- Version 6 does not add new API, but asserts that surface offsets are implemented -->
+   </interface>
+ 
+-  <interface name="gtk_surface1" version="6">
++  <interface name="gtk_surface1" version="7">
+     <request name="set_dbus_properties">
+       <arg name="application_id" type="string" allow-null="true"/>
+       <arg name="app_menu_path" type="string" allow-null="true"/>
+@@ -106,6 +106,10 @@
+     </request>
+ 
+     <!-- Version 6 does not add new API, but asserts that surface offsets are implemented -->
++    <request name="set_a11y_properties" since="7">
++      <arg name="a11y_dbus_name" type="string" />
++      <arg name="toplevel_object_path" type="string" />
++    </request>
+   </interface>
+ 
+ </protocol>

@@ -1,0 +1,91 @@
+From b6f9abe5a4d8dd6464d487b19926609983bd2bdf Mon Sep 17 00:00:00 2001
+From: Moses Mrima <49630607+mosesmrima@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 12:00:00 +0000
+Subject: [PATCH 5/7] wayland: Withhold selections, activation and grabs from a
+ granted client
+
+Input injected through a grant must not become a way to reach
+desktop-wide state. While a client holds a grant:
+
+ - wl_data_offer.receive and the primary-selection equivalent close
+   the file descriptor instead of transferring the human's clipboard
+   or primary selection;
+ - xdg_activation_v1.activate is ignored, so the agent cannot steal
+   focus or raise windows;
+ - meta_wayland_seat_get_grab_info() refuses the client, so serials
+   cannot start interactive move/resize, popup grabs or window menus.
+
+Applications keep data they legitimately received before the grant.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/wayland/meta-wayland-activation.c         | 2 ++
+ src/wayland/meta-wayland-data-offer-primary.c | 7 +++++++
+ src/wayland/meta-wayland-data-offer.c         | 7 +++++++
+ src/wayland/meta-wayland-seat.c               | 4 ++++
+ 4 files changed, 20 insertions(+)
+
+diff --git a/src/wayland/meta-wayland-activation.c b/src/wayland/meta-wayland-activation.c
+index 4caf1f91b..883e8f536 100644
+--- a/src/wayland/meta-wayland-activation.c
++++ b/src/wayland/meta-wayland-activation.c
+@@ -456,6 +456,8 @@ activation_activate (struct wl_client   *client,
+   MetaWaylandSurface *surface = wl_resource_get_user_data (surface_resource);
+   MetaWindow *window = meta_wayland_surface_get_window (surface);
+ 
++  if (meta_wayland_window_grant_for_client (activation->compositor, client))
++    return;
+   if (maybe_activate (activation, window, token_str))
+     return;
+ 
+diff --git a/src/wayland/meta-wayland-data-offer-primary.c b/src/wayland/meta-wayland-data-offer-primary.c
+index 4f1afed87..58481de09 100644
+--- a/src/wayland/meta-wayland-data-offer-primary.c
++++ b/src/wayland/meta-wayland-data-offer-primary.c
+@@ -75,6 +75,13 @@ primary_offer_receive (struct wl_client   *client,
+   GList *mime_types;
+   gboolean found;
+ 
++  /* A window-control grant never delegates ordinary seat selection transfers. */
++  if (meta_wayland_window_grant_for_client (offer->compositor, client))
++    {
++      close (fd);
++      return;
++    }
++
+   mime_types = meta_selection_get_mimetypes (meta_display_get_selection (display),
+                                              META_SELECTION_PRIMARY);
+   found = g_list_find_custom (mime_types, mime_type, (GCompareFunc) g_strcmp0) != NULL;
+diff --git a/src/wayland/meta-wayland-data-offer.c b/src/wayland/meta-wayland-data-offer.c
+index 7237ad95d..6f45cf828 100644
+--- a/src/wayland/meta-wayland-data-offer.c
++++ b/src/wayland/meta-wayland-data-offer.c
+@@ -98,6 +98,13 @@ data_offer_receive (struct wl_client *client, struct wl_resource *resource,
+   GList *mime_types;
+   gboolean found;
+ 
++  /* A window-control grant never delegates ordinary seat selection transfers. */
++  if (meta_wayland_window_grant_for_client (offer->compositor, client))
++    {
++      close (fd);
++      return;
++    }
++
+   selection_type = offer->selection_type;
+   mime_types = meta_selection_get_mimetypes (meta_display_get_selection (display),
+                                              selection_type);
+diff --git a/src/wayland/meta-wayland-seat.c b/src/wayland/meta-wayland-seat.c
+index d9bcd6090..08bd353ee 100644
+--- a/src/wayland/meta-wayland-seat.c
++++ b/src/wayland/meta-wayland-seat.c
+@@ -619,6 +619,10 @@ meta_wayland_seat_get_grab_info (MetaWaylandSeat       *seat,
+                                  float                 *x,
+                                  float                 *y)
+ {
++  if (surface && surface->resource &&
++      meta_wayland_window_grant_for_client (seat->compositor, wl_resource_get_client (surface->resource)))
++    return FALSE;
++
+   if (meta_wayland_seat_has_touch (seat))
+     {
+       ClutterEventSequence *sequence;
