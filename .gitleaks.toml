@@ -15,3 +15,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''kwin_6\.3\.6\.orig\.tar\.xz!kwin-6\.3\.6/src/plugins/tileseditor/qml/main\.qml$''']
 regexes = ['''^\s*KeyNavigation\.right: apply2ColumnsVerticalSplit\s*$''']
+
+[[allowlists]]
+description = "Unit test fixture: an uppercase (invalid) window session id, not a credential"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^tests/unit/test_window_session\.py$''']
+regexes = ['''"ABCDEF0123456789"''']
