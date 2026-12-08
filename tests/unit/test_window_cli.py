@@ -55,3 +55,34 @@ def test_main_prints_json(monkeypatch, capsys):
     monkeypatch.setattr(window_cli, "active_sessions", lambda: ["c" * 16])
     assert window_cli.main(["sessions"]) == 0
     assert json.loads(capsys.readouterr().out) == {"sessions": ["c" * 16]}
+
+
+def test_select_app_reaches_the_session(monkeypatch):
+    calls = []
+    monkeypatch.setattr(window_cli, "start", lambda pid, **kw: calls.append((pid, kw)) or {"session_id": "a" * 16})
+    window_cli.execute(parse("select", "--app", "org.gnome.Calculator", "--pid", "42"))
+    assert calls[0][0] == 42 and calls[0][1]["app"] == "org.gnome.Calculator"
+    window_cli.execute(parse("select"))
+    assert calls[1][1]["app"] is None
+
+
+@pytest.mark.parametrize("bad", ["", "x" * 600, "a\0b", "-rf"])
+def test_select_rejects_bad_app_names(bad):
+    with pytest.raises(SessionError):
+        window_cli.execute(parse("select", f"--app={bad}"))
+
+
+def test_grants_lists_and_revokes(monkeypatch):
+    from types import SimpleNamespace
+
+    record = SimpleNamespace(public=lambda: {"app": "gedit"})
+    monkeypatch.setattr(window_cli.grant_store, "load", lambda: (record,))
+    monkeypatch.setattr(window_cli.grant_store, "revoke", lambda app: (app,))
+    assert window_cli.execute(parse("grants")) == {"grants": [{"app": "gedit"}]}
+    assert window_cli.execute(parse("grants", "--revoke", "gedit")) == {"revoked": ["gedit"]}
+
+
+def test_grants_has_no_way_to_add_a_record():
+    with pytest.raises(SystemExit):
+        parse("grants", "--add", "gedit")
+    assert "grants" in window_cli.COMMANDS and "grants" not in window_cli.load_operations()

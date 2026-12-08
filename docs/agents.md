@@ -28,7 +28,7 @@ Codex runs shell commands in a sandbox that blocks every Unix socket, including 
 linux-native-computer-use skills install --codex-rule
 ```
 
-This writes `~/.codex/rules/linux-window.rules`, an exec-policy `prefix_rule` that allows only the window subcommands (`select`, `observe`, `press`, `set-text`, `status`, `release`, `sessions`) of `linux-window` or `~/.local/bin/linux-window`. The `linux-window` name cannot launch programs or start Codex turns. The window chooser still asks you every time. Remove it with `skills uninstall --codex-rule`. Without the rule, Codex in on-request approval mode can still ask you to approve each unsandboxed `linux-window` call. Other harnesses with optional sandboxes, such as Claude Code's sandbox mode, need the same exception.
+This writes `~/.codex/rules/linux-window.rules`, an exec-policy `prefix_rule` that allows only the window subcommands (`select`, `observe`, `press`, `set-text`, `status`, `release`, `sessions`, `grants`) of `linux-window` or `~/.local/bin/linux-window`. The `linux-window` name cannot launch programs or start Codex turns. The window chooser still asks you every time, unless you turned on **Remember this app** for that app. Remove it with `skills uninstall --codex-rule`. Without the rule, Codex in on-request approval mode can still ask you to approve each unsandboxed `linux-window` call. Other harnesses with optional sandboxes, such as Claude Code's sandbox mode, need the same exception.
 
 ### Install through a harness's plugin system instead
 
@@ -57,6 +57,10 @@ linux-window release
 Handles are single-use, so the agent must run `observe` again after each action. Password fields are never exposed.
 
 Sessions belong to your user account, not to one agent: any program running as you can use an active session, just as it could use your desktop directly. Release sessions when you're done; idle ones end after 30 minutes. Several agents can each hold their own window at the same time. Each window accepts one controller. Pass `--session ID` or set `LINUX_WINDOW_SESSION` when more than one session is active.
+
+## Remembered apps
+
+Turn on **Remember this app** in the chooser to let agents run `linux-window select --app APP` (or `select --pid PID`) for that application later without the chooser, as long as exactly one of its windows is open. You still get the notification with Stop, and every other limit below still applies. The app is identified by its executable (`/proc/PID/exe`, plus the script for interpreters such as python3), never by window title. Records live in `~/.config/native-linux-computer-use/grants.json` (mode 0600) and expire after 30 days; set `"settings": {"remember_days": N}` there (1–365) to change that. `linux-window grants` lists them and `linux-window grants --revoke APP` removes one; there is no command to add one. Agents that can write to your home directory outside a sandbox can also edit this file, just as they could already drive your desktop directly.
 
 ## Ending access
 
