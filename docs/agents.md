@@ -30,6 +30,16 @@ linux-native-computer-use skills install --codex-rule
 
 This writes `~/.codex/rules/linux-window.rules`, an exec-policy `prefix_rule` that allows only the window subcommands (`select`, `observe`, `press`, `set-text`, `status`, `release`, `sessions`) of `linux-window` or `~/.local/bin/linux-window`. The `linux-window` name cannot launch programs or start Codex turns. The window chooser still asks you every time. Remove it with `skills uninstall --codex-rule`. Without the rule, Codex in on-request approval mode can still ask you to approve each unsandboxed `linux-window` call. Other harnesses with optional sandboxes, such as Claude Code's sandbox mode, need the same exception.
 
+### Claude Code: skip the prompt for each command
+
+By default Claude Code asks you to approve every `linux-window` command. To allow just this command:
+
+```sh
+linux-native-computer-use skills install --claude-permission
+```
+
+This adds `"Bash(linux-window:*)"` to `permissions.allow` in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`), creating the file if needed. Everything else in the file is kept, the write is atomic, and running it twice changes nothing. The `linux-window` name only reaches the window subcommands, and the chooser still asks you to pick the window every time. `skills uninstall --claude-permission` removes only the entry this package added (it records that in a marker file next to `settings.json`); an entry you added yourself stays. `skills list --claude-permission` shows the current state.
+
 ### Install through a harness's plugin system instead
 
 | Harness | Command |

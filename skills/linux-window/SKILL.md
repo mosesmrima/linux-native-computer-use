@@ -34,6 +34,16 @@ The `linux-window` command (installed by `linux-native-computer-use setup`) give
    linux-window release
    ```
 
+### Output shapes
+
+Each command prints one line of JSON on success. These shapes are stable (tested):
+
+- `select`: `{"session_id", "title", "application", "pid", "adapter"}`
+- `status`: the same fields plus `"active": true`
+- `sessions`: `{"sessions": ["SESSION_ID", ...]}`
+- `release`: `{"released": "SESSION_ID"}`
+- failure: nothing on stdout, one line `linux-window COMMAND: MESSAGE` on stderr, exit status 1
+
 Other commands: `linux-window status`, `linux-window sessions`, `linux-window --help`. Call it as plain `linux-window` (or `~/.local/bin/linux-window`) without environment-variable prefixes or redirections, so harness allow-rules match. With several sessions, pass `--session ID` or set `LINUX_WINDOW_SESSION`.
 
 ## Rules
@@ -48,6 +58,7 @@ Other commands: `linux-window status`, `linux-window sessions`, `linux-window --
 
 - `command not found`: run `linux-native-computer-use setup`, or use `~/.local/bin/linux-window`.
 - `Cannot reach the desktop session bus; an agent sandbox is probably blocking it`: your harness sandboxes shell commands. Ask the user to approve running only `linux-window` outside the sandbox (never other commands). Codex users can allow it permanently with `linux-native-computer-use skills install --codex-rule`.
+- Claude Code asks before every `linux-window` command: the user can allow just this command with `linux-native-computer-use skills install --claude-permission` (adds `Bash(linux-window:*)`; the chooser still asks them).
 - `No accessible application windows`: the app is not running or accessibility is off; `linux-native-computer-use doctor` explains the fix.
 - A control you need is missing from `observe`: the app draws it without accessibility. Say so instead of guessing; the user can try `codex-window --compositor` on a supported desktop.
 

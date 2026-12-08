@@ -114,3 +114,118 @@ def test_codex_rule_allows_only_window_subcommands(cli, tmp_path, monkeypatch):
     text = (tmp_path / "rules/linux-window.rules").read_text()
     assert '["select", "observe", "press", "set-text", "status", "release", "sessions"]' in text
     assert '"launch"' not in text.split("not_match")[0]
+
+
+# -- skills install --claude-permission ------------------------------------------------------------
+
+@pytest.fixture
+def claude_home(tmp_path, monkeypatch):
+    home = tmp_path / "claude"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home))
+    return home
+
+
+def _settings(home):
+    return json.loads((home / "settings.json").read_text())
+
+
+def test_claude_permission_creates_settings_when_missing(cli, claude_home, capsys):
+    cli.claude_permission("install")
+    assert _settings(claude_home) == {"permissions": {"allow": [cli.CLAUDE_PERMISSION]}}
+    assert cli.CLAUDE_PERMISSION == "Bash(linux-window:*)"
+    assert (claude_home / cli.CLAUDE_PERMISSION_MARKER).is_file()
+    assert "Bash(linux-window:*)" in capsys.readouterr().out
+
+
+def test_claude_permission_preserves_other_settings_and_order(cli, claude_home):
+    claude_home.mkdir()
+    original = {"model": "opus", "env": {"A": "ü"},
+                "permissions": {"deny": ["Bash(rm:*)"], "allow": ["Read"], "defaultMode": "plan"}, "hooks": {}}
+    (claude_home / "settings.json").write_text(json.dumps(original, indent=2))
+    (claude_home / "settings.json").chmod(0o600)
+    cli.claude_permission("install")
+    updated = _settings(claude_home)
+    assert updated["permissions"]["allow"] == ["Read", cli.CLAUDE_PERMISSION]
+    rest = {k: v for k, v in original.items() if k != "permissions"}
+    assert {k: v for k, v in updated.items() if k != "permissions"} == rest
+    assert list(updated) == list(original) and list(updated["permissions"]) == ["deny", "allow", "defaultMode"]
+    assert updated["permissions"]["deny"] == ["Bash(rm:*)"]
+    assert (claude_home / "settings.json").stat().st_mode & 0o777 == 0o600
+    assert "ü" in (claude_home / "settings.json").read_text()  # not re-escaped
+    assert sorted(p.name for p in claude_home.iterdir()) == sorted([cli.CLAUDE_PERMISSION_MARKER, "settings.json"])
+
+
+def test_claude_permission_is_idempotent(cli, claude_home):
+    cli.claude_permission("install")
+    first = (claude_home / "settings.json").read_text()
+    cli.claude_permission("install")
+    assert (claude_home / "settings.json").read_text() == first
+    assert _settings(claude_home)["permissions"]["allow"].count(cli.CLAUDE_PERMISSION) == 1
+
+
+def test_claude_permission_uninstall_removes_only_its_entry(cli, claude_home):
+    claude_home.mkdir()
+    (claude_home / "settings.json").write_text(json.dumps({"permissions": {"allow": ["Read"]}, "x": 1}))
+    cli.claude_permission("install")
+    cli.claude_permission("uninstall")
+    assert _settings(claude_home) == {"permissions": {"allow": ["Read"]}, "x": 1}
+    assert not (claude_home / cli.CLAUDE_PERMISSION_MARKER).exists()
+
+
+def test_claude_permission_uninstall_keeps_entry_the_user_added(cli, claude_home):
+    claude_home.mkdir()
+    mine = {"permissions": {"allow": ["Bash(linux-window:*)"]}}
+    (claude_home / "settings.json").write_text(json.dumps(mine))
+    cli.claude_permission("install")  # already there and not ours, so no marker
+    assert not (claude_home / cli.CLAUDE_PERMISSION_MARKER).exists()
+    cli.claude_permission("uninstall")
+    assert _settings(claude_home) == mine
+
+
+def test_claude_permission_uninstall_without_settings_is_noop(cli, claude_home):
+    cli.claude_permission("uninstall")
+    assert not (claude_home / "settings.json").exists()
+
+
+def test_claude_permission_list(cli, claude_home, capsys):
+    cli.claude_permission("list")
+    assert "not allowed" in capsys.readouterr().out
+    cli.claude_permission("install")
+    capsys.readouterr()
+    cli.claude_permission("list")
+    assert ": allowed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("content", ["{not json", "[]", '{"permissions": []}', '{"permissions": {"allow": "x"}}'])
+def test_claude_permission_refuses_unexpected_settings(cli, claude_home, content):
+    claude_home.mkdir()
+    (claude_home / "settings.json").write_text(content)
+    with pytest.raises(SystemExit):
+        cli.claude_permission("install")
+    assert (claude_home / "settings.json").read_text() == content
+
+
+def test_claude_permission_writes_through_symlinked_settings(cli, claude_home, tmp_path):
+    claude_home.mkdir()
+    real = tmp_path / "dotfiles-settings.json"
+    real.write_text("{}")
+    (claude_home / "settings.json").symlink_to(real)
+    cli.claude_permission("install")
+    assert (claude_home / "settings.json").is_symlink()
+    assert json.loads(real.read_text())["permissions"]["allow"] == [cli.CLAUDE_PERMISSION]
+
+
+def test_skills_install_hints_and_manages_claude_permission(cli, tmp_path, claude_home, capsys, root, monkeypatch):
+    monkeypatch.setattr(cli, "SKILL_SOURCE", root / "skills/linux-window")
+    cli.skills("install", "claude", tmp_path)
+    assert "--claude-permission" in capsys.readouterr().out
+    assert not (claude_home / "settings.json").exists()
+    cli.skills("install", "claude", tmp_path, claude=True)
+    assert cli.CLAUDE_PERMISSION in _settings(claude_home)["permissions"]["allow"]
+    cli.skills("uninstall", "claude", tmp_path, claude=True)
+    assert _settings(claude_home)["permissions"]["allow"] == []
+
+
+def test_parser_accepts_claude_permission_flag(cli):
+    args = cli.build_parser().parse_args(["skills", "install", "--claude-permission"])
+    assert args.claude_permission is True
