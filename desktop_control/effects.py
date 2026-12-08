@@ -23,6 +23,7 @@ POLL_SECONDS = 0.05
 MAX_CHANGES = 8
 MAX_VALUE = 120  # characters of a value kept in the witness and shown in a diff
 MAX_NODES = 256
+MAX_SURFACE_NODES = 96  # per dialog/menu, matching observe's surface bound
 _IDENTIFIER = re.compile(r"[a-z][a-z_]{0,39}")  # agent-desktop verdicts: observed, delivered_verified, ...
 # States an action can flip. Focus and window activity are left out: the person at the desktop
 # changes them all the time, so they would make a no-op look like an effect.
@@ -46,10 +47,10 @@ Witness = tuple[Node, ...]
 
 # -- reading the window ------------------------------------------------------------------------
 
-def _walk(root: Any, accept: Callable[[Any], bool]) -> Iterator[tuple[Any, int]]:
+def _walk(root: Any, accept: Callable[[Any], bool], limit: int = MAX_NODES) -> Iterator[tuple[Any, int]]:
     from .semantics import elements
 
-    return elements(root, limit=MAX_NODES, accept=accept)
+    return elements(root, limit=limit, accept=accept)
 
 
 def _node_value(node: Any) -> str | None:
@@ -84,15 +85,38 @@ def _states(node: Any) -> tuple[str, ...]:
     return tuple(sorted(nick for nick in nicks if nick in TRACKED_STATES))
 
 
+def _roots(scope: Any) -> list[tuple[Any, str | None]]:
+    """The approved window plus its own open dialogs/menus when the scope knows them (as observe does)."""
+    if hasattr(scope, "_roots"):
+        return list(scope._roots())
+    return [(scope._root(), None)]
+
+
+def _read_root(root: Any, kind: str | None, accept: Callable[[Any], bool]) -> list[Node]:
+    nodes = [] if kind is None else [Node(role=f"surface:{kind}", name=(root.get_name() or "")[:MAX_VALUE],
+                                          value=None, states=(), depth=0)]
+    limit = MAX_NODES if kind is None else MAX_SURFACE_NODES
+    nodes += [Node(role=node.get_role_name() or "", name=(node.get_name() or "")[:MAX_VALUE],
+                   value=_trim(_node_value(node)), states=_states(node), depth=depth)
+              for node, depth in _walk(root, accept, limit)]
+    return nodes
+
+
 def read_witness(scope: Any) -> Witness:
-    """Read the granted window (the same subtree ``observe`` reads) without touching its handles."""
+    """Read the granted window and its own surfaces (the scope ``observe`` reads) without touching handles.
+
+    Actions can reach the app's dialogs and menus, so their opening, closing and contents count as effects.
+    A surface that closes while it is being read is skipped; the main window failing is an error.
+    """
     _drain_events()
-    root = scope._root()
-    return tuple(
-        Node(role=node.get_role_name() or "", name=(node.get_name() or "")[:MAX_VALUE],
-             value=_trim(_node_value(node)), states=_states(node), depth=depth)
-        for node, depth in _walk(root, scope._same_provider)
-    )
+    nodes: list[Node] = []
+    for root, kind in _roots(scope):
+        try:
+            nodes += _read_root(root, kind, scope._same_provider)
+        except _gi_errors():
+            if kind is None:
+                raise
+    return tuple(nodes)
 
 
 def field_ref(scope: Any, handle: Any) -> Any:

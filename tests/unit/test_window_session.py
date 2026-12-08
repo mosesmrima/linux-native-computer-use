@@ -1,3 +1,4 @@
+import json
 import shutil
 import socket
 import tempfile
@@ -270,3 +271,33 @@ def test_start_passes_no_verify_to_the_daemon(monkeypatch):
     with pytest.raises(Stop):
         ws.start()
     assert "--no-verify" not in seen["command"]
+
+
+def test_unexpected_error_in_an_operation_keeps_the_grant(capsys):
+    class Buggy(FakeGrant):
+        def handle(self, operation, args):
+            raise AttributeError("bug")
+
+    left, right = socket.socketpair(socket.AF_UNIX)
+    with left, right:
+        right.sendall(b'{"op": "observe"}\n')
+        stop, used = ws._answer(Buggy(), left)
+        reply = json.loads(right.recv(65536))
+    assert stop is None and used is False  # a failed operation does not extend the idle timer
+    assert reply["ok"] is False and "window stays approved" in reply["error"] and "bug" not in reply["error"]
+    assert "AttributeError" in capsys.readouterr().err  # full detail goes to the private session log
+
+
+def test_no_verify_results_hide_the_adapters_internal_effect():
+    from desktop_control import window_ops
+
+    spec = window_ops.Operation("demo_mutate", "demo", lambda grant, args: {"accepted": True, "adapter_effect": {"x": 1}},
+                                mutating=True)
+    grant = ws.WindowGrant(verify=False)
+    grant.gate = type("Gate", (), {"require_open": lambda self: None})()
+    original = window_ops.get
+    try:
+        window_ops.get = lambda name: spec if name == "demo_mutate" else original(name)
+        assert grant.handle("demo_mutate", {}) == {"accepted": True}
+    finally:
+        window_ops.get = original

@@ -74,11 +74,14 @@ def _remember_days(store: Any) -> int | None:
 def pick_window(pid: int | None, app: str | None, *, timeout: float, store: Any = grant_store,
                 windows: Callable[[int | None], Sequence[Candidate]] | None = None,
                 chooser: Callable[[int | None, float, int], Choice] | None = None,
-                identify: Callable[[int], grant_store.AppIdentity] = grant_store.identity_for_pid) -> Pick:
+                identify: Callable[[int], grant_store.AppIdentity] = grant_store.identity_for_pid,
+                use_remembered: bool = True) -> Pick:
     if windows is None or chooser is None:
         from .window_picker import choose_window_remember, list_windows
         windows, chooser = windows or list_windows, chooser or choose_window_remember
-    records = store.find(app) if app else _records_for_pid(store) if pid is not None else ()
+    if not use_remembered and app:
+        raise SessionError("--app needs remembered apps; it cannot be combined with an explicit chooser")
+    records = () if not use_remembered else store.find(app) if app else _records_for_pid(store) if pid is not None else ()
     if app and not records:
         raise SessionError(f"{app} is not a remembered app. Run select without --app; the operator can turn on "
                            "'Remember this app' in the chooser. List remembered apps with: grants")

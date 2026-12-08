@@ -196,6 +196,35 @@ def launch(info: Any, *, context: Any = None) -> int | None:
     return pids[0] if pids and pids[0] > 0 else None  # D-Bus activated apps report no process.
 
 
+# Variables that make a launched program load or run other code. The agent may control its own
+# environment, so `open` must not hand these to the app the operator allowed (see sanitized_environment).
+_CODE_LOADING_PREFIXES = ("LD_", "GTK_", "GIO_", "GI_", "GST_PLUGIN", "QT_PLUGIN", "QT_QPA_PLATFORM_PLUGIN",
+                          "PYTHON", "PERL", "RUBY", "NODE_", "LUA_", "ELECTRON_", "MOZ_", "_JAVA_", "JAVA_TOOL")
+_CODE_LOADING_NAMES = frozenset({"BASH_ENV", "ENV", "PROMPT_COMMAND", "GCONV_PATH", "LOCPATH", "HOSTALIASES",
+                                 "LINUX_WINDOW_SESSION", "DESKTOP_CONTROL_AGENT_DESKTOP"})
+
+
+def safe_path(home: str) -> str:
+    """System program directories plus Flatpak/Snap exports; never the agent's PATH."""
+    return ":".join(("/usr/local/bin", "/usr/bin", "/bin", "/usr/local/games", "/usr/games",
+                     f"{home}/.local/share/flatpak/exports/bin", "/var/lib/flatpak/exports/bin", "/snap/bin"))
+
+
+def sanitized_environment(env: Mapping[str, str]) -> dict[str, str]:
+    """The environment `open` resolves and launches apps with: a fixed PATH and no code-loading variables."""
+    clean = {key: value for key, value in env.items()
+             if key not in _CODE_LOADING_NAMES and not key.startswith(_CODE_LOADING_PREFIXES)}
+    clean["PATH"] = safe_path(env.get("HOME") or os.path.expanduser("~"))
+    return clean
+
+
+def use_sanitized_environment() -> None:
+    """Replace this short-lived process's environment before any lookup, launch or session start."""
+    clean = sanitized_environment(os.environ)
+    os.environ.clear()
+    os.environ.update(clean)
+
+
 def launch_context() -> Any:
     context = Gio.AppLaunchContext()
     for variable in ("LINUX_WINDOW_SESSION", "DESKTOP_CONTROL_AGENT_DESKTOP"):
@@ -293,6 +322,8 @@ def open_app(app_id: str, *, timeout: float, idle_minutes: float, accessibility:
              wait: Callable[..., int] = wait_for_window, start: Callable[..., dict[str, Any]] | None = None,
              snapshot: Callable[[], frozenset[Window]] = snapshot_windows,
              resolve_executable: Callable[[str], str | None] = resolve_executable) -> dict[str, Any]:
+    if env is None:
+        use_sanitized_environment()  # also what "Runs:" in the dialog is resolved against
     info = find_app(app_id, lookup=lookup)
     app = App.from_info(info)
     if start is None:
@@ -303,5 +334,7 @@ def open_app(app_id: str, *, timeout: float, idle_minutes: float, accessibility:
     before = snapshot()
     pid = launch(info)
     owner = wait(pid, resolve_executable(info.get_executable() or ""), before, timeout=WINDOW_SECONDS)
-    result = start(owner, accessibility=accessibility, idle_minutes=idle_minutes, timeout=timeout, verify=verify)
+    # Always the chooser: the dialog promised the operator they pick the window, even for a remembered app.
+    result = start(owner, accessibility=accessibility, idle_minutes=idle_minutes, timeout=timeout, verify=verify,
+                   always_choose=True)
     return {**result, "opened": {**app.as_dict(), "pid": owner}}

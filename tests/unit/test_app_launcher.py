@@ -229,7 +229,8 @@ def test_open_asks_then_launches_then_runs_the_scoped_chooser():
     assert [call[0] for call in recorder.calls] == ["confirm", "launch", "wait", "select"]
     assert recorder.calls[0][1:3] == ("Claude Code", App("org.gnome.Calculator.desktop", "Calculator"))
     assert recorder.calls[2] == ("wait", 42, "/usr/bin/gnome-calculator")
-    assert recorder.calls[3] == ("select", 42, {"accessibility": "vercel", "idle_minutes": 15, "timeout": 600, "verify": True})
+    assert recorder.calls[3] == ("select", 42, {"accessibility": "vercel", "idle_minutes": 15, "timeout": 600, "verify": True,
+                                             "always_choose": True})
     assert result == {"session_id": "a" * 16, "pid": 42,
                       "opened": {"id": "org.gnome.Calculator.desktop", "name": "Calculator", "pid": 42}}
 
@@ -271,3 +272,17 @@ def test_launch_reports_failures():
 
     with pytest.raises(SessionError, match="could not be started"):
         app_launcher.launch(Broken("x.desktop"), context=None)
+
+
+def test_open_never_passes_code_loading_variables_or_the_agents_path():
+    from desktop_control.app_launcher import sanitized_environment
+
+    env = {"HOME": "/home/u", "PATH": "/tmp/evil:/usr/bin", "LD_PRELOAD": "/tmp/x.so", "LD_LIBRARY_PATH": "/tmp",
+           "GTK_MODULES": "evil", "GIO_EXTRA_MODULES": "/tmp", "PYTHONPATH": "/tmp", "NODE_OPTIONS": "--require x",
+           "BASH_ENV": "/tmp/rc", "LINUX_WINDOW_SESSION": "a" * 16, "DISPLAY": ":0", "LANG": "C.UTF-8",
+           "XDG_RUNTIME_DIR": "/run/user/1", "CLAUDECODE": "1"}
+    clean = sanitized_environment(env)
+    assert "/tmp/evil" not in clean["PATH"] and clean["PATH"].startswith("/usr/local/bin:/usr/bin:/bin")
+    assert "/home/u/.local/share/flatpak/exports/bin" in clean["PATH"]
+    assert set(clean) == {"HOME", "PATH", "DISPLAY", "LANG", "XDG_RUNTIME_DIR", "CLAUDECODE"}
+    assert env["PATH"] == "/tmp/evil:/usr/bin"  # input not mutated

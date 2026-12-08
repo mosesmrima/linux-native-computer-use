@@ -158,3 +158,17 @@ def test_unreadable_store_with_pid_opens_the_chooser():
 def test_unreadable_store_with_app_is_an_error():
     with pytest.raises(SessionError, match="not valid JSON"):
         run(None, "gedit", Broken(), [Candidate(20, "edit-ref", "Text Editor")])
+
+
+def test_open_always_shows_the_chooser_even_for_a_remembered_app():
+    # `open` told the operator they would pick the window, so remembered records must not skip it.
+    choice = Choice(owner=10, ref="calc-ref", name="Calculator", remember=False)
+    store = Store(record(CALC))
+    windows = [Candidate(10, "calc-ref", "Calculator")]
+    pick = pick_window(10, None, timeout=5, store=store, identify=lambda owner: CALC,
+                       chooser=lambda pid, timeout, days: choice,
+                       windows=lambda wanted: windows, use_remembered=False)
+    assert pick.remembered_app is None and pick.ref == "calc-ref"
+    with pytest.raises(SessionError):
+        pick_window(None, "gnome-calculator", timeout=5, store=store, use_remembered=False,
+                    chooser=lambda *a: choice, windows=lambda wanted: windows)

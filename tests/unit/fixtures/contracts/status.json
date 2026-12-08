@@ -4,5 +4,8 @@
   "application": "gnome-calculator",
   "pid": 4242,
   "adapter": "vercel",
+  "verify": true,
+  "chooser": true,
+  "tray_indicator": false,
   "active": true
 }

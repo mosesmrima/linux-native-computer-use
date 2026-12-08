@@ -1,8 +1,8 @@
 """A persistent, operator-approved window grant that any agent harness drives from its shell.
 
 ``select`` opens the native chooser. After the person at the desktop picks a window, a small
-background process keeps that one grant open and answers later commands (``observe``, ``press``,
-``set-text``, ``status``, ``release``) over a private Unix socket. The agent's own model does the
+background process keeps that one grant open and answers later commands (the operations registered
+in ``window_ops``, plus ``status`` and ``release``) over a private Unix socket. The agent's own model does the
 reasoning; this process only enforces scope and revocation.
 
 Access ends with ``release``, ``stop``, the desktop notification's or tray indicator's Stop action,
@@ -167,7 +167,8 @@ def check_desktop_reachable(env: dict[str, str] | None = None) -> None:
 
 
 def start(pid: int | None = None, *, accessibility: str = "vercel", idle_minutes: float = DEFAULT_IDLE_MINUTES,
-          timeout: float = 600, verify: bool = True, app: str | None = None) -> dict[str, Any]:
+          timeout: float = 600, verify: bool = True, app: str | None = None,
+          always_choose: bool = False) -> dict[str, Any]:
     """Launch a detached session process, wait for the operator's choice and return its description."""
     root = str(Path(__file__).resolve().parents[1])
     bootstrap = ("import sys; sys.path.insert(0, sys.argv[1]); "
@@ -180,6 +181,8 @@ def start(pid: int | None = None, *, accessibility: str = "vercel", idle_minutes
         command.append("--no-verify")
     if app is not None:
         command += ["--app", app]
+    if always_choose:
+        command.append("--always-choose")  # ignore remembered apps: the operator picks the window
     check_desktop_reachable()
     # A new session and no inherited stdio: the agent's shell call returns as soon as we do.
     # Startup diagnostics go to an unlinked temporary file the daemon replaces once it is ready.
@@ -238,7 +241,7 @@ class WindowGrant:
         self.tools = None
         self.description: dict[str, Any] = {}
 
-    def select(self, pid: int | None, app: str | None = None) -> dict[str, Any]:
+    def select(self, pid: int | None, app: str | None = None, *, always_choose: bool = False) -> dict[str, Any]:
         from .codex_window import WindowTools
         from .semantics import SemanticWindow, application_for_pid, window_writer
         from .status_indicator import attach_indicator
@@ -247,7 +250,7 @@ class WindowGrant:
         from .window_access import WindowAccessSession
 
         # The daemon bounds the chooser itself, in case the agent that asked has gone away.
-        pick = pick_window(pid, app, timeout=CHOOSER_SECONDS)
+        pick = pick_window(pid, app, timeout=CHOOSER_SECONDS, use_remembered=not always_choose)
         owner, ref = pick.owner, pick.ref
         use_vercel = self.accessibility == "vercel" or (self.accessibility == "auto" and bool(agent_desktop_binary()))
         app = application_for_pid(owner, provider=ref.provider)
@@ -287,7 +290,8 @@ class WindowGrant:
         if not (spec.mutating and self.verify):
             result = spec.run(self, values)
             self.require_open()
-            return result
+            # The adapter's raw effect is only for the verifier; never hand internal keys to the agent.
+            return {k: v for k, v in result.items() if k != "adapter_effect"} if isinstance(result, dict) else result
         # Witness the window before and after, so the agent learns whether the action took effect.
         probe = self.verifier.before(getattr(self.tools, "scope", None), spec.name, values)
         result = spec.run(self, values)
@@ -382,6 +386,12 @@ def _answer(grant: WindowGrant, connection: socket.socket) -> tuple[str | None, 
         reply = {"ok": False, "error": f"The application did not complete the request: {error.message}"}
     except (SessionError, ToolError, LookupError, ValueError, TypeError, RuntimeError, OSError) as error:
         reply = {"ok": False, "error": str(error)}
+    except Exception as error:  # noqa: BLE001 - a bug in one operation must not end the operator's grant
+        import traceback
+
+        traceback.print_exc(file=sys.stderr)  # the session log, private to this user
+        reply = {"ok": False, "error": f"Internal error in {type(error).__name__}; the window stays approved. "
+                                       "Details are in the session log."}
     try:
         connection.sendall(json.dumps(reply, ensure_ascii=False).encode())
     except OSError:
@@ -397,6 +407,17 @@ def _report(payload: dict[str, Any]) -> None:
     os.close(devnull)
 
 
+def _exit_cleanly_on_signals() -> None:
+    """Turn SIGTERM/SIGHUP into SystemExit so the finally blocks remove the socket, log and screenshots."""
+    import signal
+
+    def leave(signum: int, _frame: Any) -> None:
+        raise SystemExit(128 + signum)
+
+    for signum in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(signum, leave)
+
+
 def daemon_main(argv: list[str] | None = None) -> None:
     import argparse
 
@@ -406,13 +427,15 @@ def daemon_main(argv: list[str] | None = None) -> None:
     parser.add_argument("--accessibility", choices=("auto", "vercel", "atspi"), default="vercel")
     parser.add_argument("--idle-minutes", type=float, default=DEFAULT_IDLE_MINUTES)
     parser.add_argument("--no-verify", dest="verify", action="store_false")
+    parser.add_argument("--always-choose", action="store_true")
     args = parser.parse_args(argv)
+    _exit_cleanly_on_signals()
     grant = WindowGrant(accessibility=args.accessibility, verify=args.verify)
     path = None
     try:
         try:
             directory = private_runtime_dir()
-            description = grant.select(args.pid, args.app)
+            description = grant.select(args.pid, args.app, always_choose=args.always_choose)
             path = socket_path(description["session_id"])
             listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             old_umask = os.umask(0o177)

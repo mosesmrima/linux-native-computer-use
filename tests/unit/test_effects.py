@@ -191,9 +191,44 @@ def test_read_witness_records_names_states_and_values(monkeypatch):
              (FakeNode("7", "push button", ("sensitive", "focused", "showing")), 1),
              (FakeNode("", "text", ("editable",), text="12"), 1)]
     scope = SimpleNamespace(_root=lambda: "root", _same_provider=lambda _n: True)
-    monkeypatch.setattr(effects, "_walk", lambda root, accept: iter(nodes))
+    monkeypatch.setattr(effects, "_walk", lambda root, accept, limit=0: iter(nodes))
     monkeypatch.setattr(effects, "_node_value", lambda n: n.text)
     witness = effects.read_witness(scope)
     assert witness[1] == Node("push button", "7", None, ("sensitive", "showing"), 1)
     assert witness[2].value == "12"
     assert "focused" not in witness[1].states and "active" not in witness[0].states
+
+
+def test_read_witness_includes_the_apps_own_surfaces(monkeypatch):
+    from gi.repository import GLib
+
+    dialog, closing = FakeNode("Save as", "dialog"), FakeNode("Gone", "menu")
+    trees = {"main": [(FakeNode("7", "push button"), 1)], dialog: [(FakeNode("Save", "push button"), 1)]}
+
+    def walk(root, accept, limit=0):
+        if root is closing:
+            raise GLib.Error("the menu closed while it was read")
+        assert limit == (effects.MAX_NODES if root == "main" else effects.MAX_SURFACE_NODES)
+        return iter(trees[root])
+
+    scope = SimpleNamespace(_roots=lambda: [("main", None), (dialog, "dialog"), (closing, "menu")],
+                            _same_provider=lambda _n: True)
+    monkeypatch.setattr(effects, "_walk", walk)
+    monkeypatch.setattr(effects, "_node_value", lambda n: None)
+    witness = effects.read_witness(scope)
+    assert [(n.role, n.name) for n in witness] == [("push button", "7"), ("surface:dialog", "Save as"),
+                                                   ("push button", "Save")]
+    # A dialog closing after the action shows up as removed nodes, i.e. an observed effect.
+    after = tuple(n for n in witness if not n.role.startswith("surface") and n.name != "Save")
+    assert effects.diff(witness, after)["removed"] == 2
+
+
+def test_read_witness_main_window_error_propagates(monkeypatch):
+    from gi.repository import GLib
+
+    def walk(root, accept, limit=0):
+        raise GLib.Error("main window gone")
+
+    monkeypatch.setattr(effects, "_walk", walk)
+    with pytest.raises(GLib.Error):
+        effects.read_witness(SimpleNamespace(_root=lambda: "main", _same_provider=lambda _n: True))
