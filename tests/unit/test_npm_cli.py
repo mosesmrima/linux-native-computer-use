@@ -229,3 +229,16 @@ def test_skills_install_hints_and_manages_claude_permission(cli, tmp_path, claud
 def test_parser_accepts_claude_permission_flag(cli):
     args = cli.build_parser().parse_args(["skills", "install", "--claude-permission"])
     assert args.claude_permission is True
+
+
+def test_claude_permission_creates_private_config_dir_and_marker(cli, claude_home):
+    cli.claude_permission("install")
+    assert claude_home.stat().st_mode & 0o777 == 0o700
+    assert (claude_home / "settings.json").stat().st_mode & 0o777 == 0o600
+    assert (claude_home / cli.CLAUDE_PERMISSION_MARKER).stat().st_mode & 0o777 == 0o600
+
+
+def test_claude_permission_reports_unreadable_settings(cli, claude_home):
+    (claude_home / "settings.json").mkdir(parents=True)
+    with pytest.raises(SystemExit, match="cannot read"):
+        cli.claude_permission("install")

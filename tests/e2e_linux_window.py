@@ -56,8 +56,11 @@ def wait_for_daemon(cli: subprocess.Popen, timeout: float = 20) -> int:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         for child in children_of(cli.pid):
-            if b"daemon_main" in Path(f"/proc/{child}/cmdline").read_bytes():
-                return child
+            try:
+                if b"daemon_main" in Path(f"/proc/{child}/cmdline").read_bytes():
+                    return child
+            except OSError:
+                continue  # The child exited between listing and reading; select's exit is reported below.
         if cli.poll() is not None:
             raise RuntimeError(f"select exited early: {cli.stderr.read().strip()}")
         time.sleep(0.05)
