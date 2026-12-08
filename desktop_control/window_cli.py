@@ -29,6 +29,7 @@ workflow:
   %(prog)s set-text EDITABLE TEXT    replace a field (use - to read TEXT from stdin)
   %(prog)s toggle|click|... HANDLE   other element actions; each row lists its "actions"
   %(prog)s wait --surface dialog     bounded wait for a dialog/menu/popover or --text
+  %(prog)s screenshot                PNG of the window; prints its path
   %(prog)s release                   end access
 
 Revoke from any terminal with: codex-window stop [SESSION_ID]. Check this desktop: linux-native-computer-use doctor.

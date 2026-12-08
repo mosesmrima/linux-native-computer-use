@@ -28,7 +28,7 @@ Codex runs shell commands in a sandbox that blocks every Unix socket, including 
 linux-native-computer-use skills install --codex-rule
 ```
 
-This writes `~/.codex/rules/linux-window.rules`, an exec-policy `prefix_rule` that allows only the window subcommands (`select`, `observe`, `press`, `set-text`, the element actions `click`, `toggle`, `check`, `uncheck`, `select-option`, `expand`, `collapse`, `scroll`, `set-value`, `clear`, plus `key`, `wait`, `status`, `release`, `sessions`, `grants`) of `linux-window` or `~/.local/bin/linux-window`. The `linux-window` name cannot launch programs or start Codex turns. The window chooser still asks you every time, unless you turned on **Remember this app** for that app. Remove it with `skills uninstall --codex-rule`. Without the rule, Codex in on-request approval mode can still ask you to approve each unsandboxed `linux-window` call. Other harnesses with optional sandboxes, such as Claude Code's sandbox mode, need the same exception.
+This writes `~/.codex/rules/linux-window.rules`, an exec-policy `prefix_rule` that allows only the window subcommands (`select`, `observe`, `press`, `set-text`, the element actions `click`, `toggle`, `check`, `uncheck`, `select-option`, `expand`, `collapse`, `scroll`, `set-value`, `clear`, plus `key`, `wait`, `screenshot`, `status`, `release`, `sessions`, `grants`) of `linux-window` or `~/.local/bin/linux-window`. The `linux-window` name cannot launch programs or start Codex turns. The window chooser still asks you every time, unless you turned on **Remember this app** for that app. Remove it with `skills uninstall --codex-rule`. Without the rule, Codex in on-request approval mode can still ask you to approve each unsandboxed `linux-window` call. Other harnesses with optional sandboxes, such as Claude Code's sandbox mode, need the same exception.
 
 ### Install through a harness's plugin system instead
 
@@ -52,6 +52,7 @@ linux-window toggle|check|uncheck|click|expand|collapse|clear HANDLE
 linux-window select-option HANDLE 'Blue' | set-value HANDLE 40 | scroll HANDLE --direction down
 linux-window key escape              # only while the selected window is the active one
 linux-window wait --surface dialog | --text 'Saved'   # bounded, at most 30 s
+linux-window screenshot [--max-width N]  # PNG of the window; prints its path
 linux-window status | sessions
 linux-window release
 ```
@@ -61,6 +62,13 @@ linux-window release
 Handles are single-use, so the agent must run `observe` again after each action. Each actionable element lists the commands it accepts in `actions`. `observe` also includes the application's own open dialogs, alerts and menus for the selected window (rows with `surface`), but never its other ordinary windows. Everything is semantic and headless: an action that would need focus, a raised window or the real pointer is refused with `POLICY_DENIED`, and `key` is refused unless the selected window (or its dialog) is already the active window. Chords the desktop itself would act on (any ctrl+alt chord, alt with a non-letter key such as alt+tab or alt+f2, and every key bound in your GNOME window-manager, shell or custom keyboard shortcuts) are never sent. Password fields are never exposed.
 
 `press` and `set-text` verify their effect: the session reads a compact witness of the window (roles, names, bounded values and action-relevant states) before the action, then polls it for up to one second afterwards and adds `effect` to the result: `verified`, short `changed` diffs, `added`/`removed` counts, `waited_ms`, and for `set-text` a read-back `text_matches`. When agent-desktop reports its own effect it appears as `effect.adapter`. On this machine (GNOME Calculator, GTK4) the check added roughly 100-150 ms per command. `select --no-verify` turns it off for the session.
+
+### Screenshots
+
+`linux-window screenshot` writes a PNG of the approved window only (never the whole screen) to the session's private runtime directory (mode 0600; the last 3 are kept; all are removed when the session ends) and prints `{path, width, height, source}`, so vision-capable agents can read apps with poor accessibility.
+
+- **X11** (`source: "x11"`): reads the approved window's own pixels through libX11. The window is matched to the approved AT-SPI window by process ID and title; an ambiguous match is refused. Capture requires a compositing manager (GNOME always runs one; KDE does unless compositing is turned off), so covering windows never appear in the image; it is refused otherwise. Full-screen windows are refused too, because a compositor may draw them straight to the screen. Minimized and partly off-screen windows, and sandboxed (Flatpak/Snap) apps, whose window process ID differs, cannot be captured this way.
+- **Wayland, or X11 fallback** (`source: "portal"`): the desktop's ScreenCast portal asks you once per session which window to share. The portal cannot be told which window to offer, so **pick the same window you approved**: if you pick another one, the agent sees that window instead. The restore token is kept in memory only. If you cancel the dialog or leave it unanswered (45 s), it is not shown again for that session.
 
 Sessions belong to your user account, not to one agent: any program running as you can use an active session, just as it could use your desktop directly. Release sessions when you're done; idle ones end after 30 minutes. Several agents can each hold their own window at the same time. Each window accepts one controller. Pass `--session ID` or set `LINUX_WINDOW_SESSION` when more than one session is active.
 

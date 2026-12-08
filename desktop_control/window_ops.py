@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 # Modules that register operations, imported in this order. Add new capability modules here.
-PLUGINS: tuple[str, ...] = ("ops_core", "ops_actions")
+PLUGINS: tuple[str, ...] = ("ops_core", "ops_actions", "ops_screenshot")
 
 _TYPES: dict[str, type] = {"str": str, "int": int, "float": float, "bool": bool}
 
@@ -74,7 +74,18 @@ def load() -> dict[str, Operation]:
         _loaded = True
         for plugin in PLUGINS:
             importlib.import_module(f"{__package__}.{plugin}")
-    return dict(_REGISTRY)
+    return _ordered(_REGISTRY)
+
+
+def _ordered(operations: dict[str, Operation]) -> dict[str, Operation]:
+    """Plugin order (PLUGINS), whichever module happened to be imported first; others last."""
+    def rank(item: tuple[int, Operation]) -> tuple[int, int]:
+        index, operation = item
+        module = getattr(operation.run, "__module__", "").rpartition(".")[2]
+        return (PLUGINS.index(module) if module in PLUGINS else len(PLUGINS), index)
+
+    ranked = sorted(enumerate(operations.values()), key=rank)
+    return {operation.name: operation for _index, operation in ranked}
 
 
 def get(name: str) -> Operation:
