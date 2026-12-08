@@ -167,7 +167,7 @@ def check_desktop_reachable(env: dict[str, str] | None = None) -> None:
 
 
 def start(pid: int | None = None, *, accessibility: str = "vercel", idle_minutes: float = DEFAULT_IDLE_MINUTES,
-          timeout: float = 600, verify: bool = True) -> dict[str, Any]:
+          timeout: float = 600, verify: bool = True, app: str | None = None) -> dict[str, Any]:
     """Launch a detached session process, wait for the operator's choice and return its description."""
     root = str(Path(__file__).resolve().parents[1])
     bootstrap = ("import sys; sys.path.insert(0, sys.argv[1]); "
@@ -178,6 +178,8 @@ def start(pid: int | None = None, *, accessibility: str = "vercel", idle_minutes
         command += ["--pid", str(pid)]
     if not verify:
         command.append("--no-verify")
+    if app is not None:
+        command += ["--app", app]
     check_desktop_reachable()
     # A new session and no inherited stdio: the agent's shell call returns as soon as we do.
     # Startup diagnostics go to an unlinked temporary file the daemon replaces once it is ready.
@@ -236,15 +238,16 @@ class WindowGrant:
         self.tools = None
         self.description: dict[str, Any] = {}
 
-    def select(self, pid: int | None) -> dict[str, Any]:
+    def select(self, pid: int | None, app: str | None = None) -> dict[str, Any]:
         from .codex_window import WindowTools
         from .semantics import SemanticWindow, application_for_pid, window_writer
         from .vercel_accessibility import VercelWindow, agent_desktop_binary
+        from .remembered_select import pick_window
         from .window_access import WindowAccessSession
-        from .window_picker import choose_window
 
         # The daemon bounds the chooser itself, in case the agent that asked has gone away.
-        owner, ref = choose_window(pid, timeout=CHOOSER_SECONDS)
+        pick = pick_window(pid, app, timeout=CHOOSER_SECONDS)
+        owner, ref = pick.owner, pick.ref
         use_vercel = self.accessibility == "vercel" or (self.accessibility == "auto" and bool(agent_desktop_binary()))
         app = application_for_pid(owner, provider=ref.provider)
         self.resources.enter_context(window_writer(ref))
@@ -257,6 +260,9 @@ class WindowGrant:
             "session_id": self.gate.id, "title": self.gate._live_root().get_name() or "Untitled window",
             "application": app.get_name() or "Application", "pid": owner,
             "adapter": "vercel" if use_vercel else "atspi", "verify": self.verify,
+            "chooser": pick.remembered_app is None,
+            **{key: value for key, value in (("remembered_app", pick.remembered_app), ("stored_app", pick.stored_app),
+                                             ("remember_error", pick.remember_error)) if value},
         }
         return self.description
 
@@ -392,6 +398,7 @@ def daemon_main(argv: list[str] | None = None) -> None:
 
     parser = argparse.ArgumentParser(prog="window-session")
     parser.add_argument("--pid", type=int)
+    parser.add_argument("--app")
     parser.add_argument("--accessibility", choices=("auto", "vercel", "atspi"), default="vercel")
     parser.add_argument("--idle-minutes", type=float, default=DEFAULT_IDLE_MINUTES)
     parser.add_argument("--no-verify", dest="verify", action="store_false")
@@ -401,7 +408,7 @@ def daemon_main(argv: list[str] | None = None) -> None:
     try:
         try:
             directory = private_runtime_dir()
-            description = grant.select(args.pid)
+            description = grant.select(args.pid, args.app)
             path = socket_path(description["session_id"])
             listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             old_umask = os.umask(0o177)

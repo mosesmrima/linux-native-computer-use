@@ -110,7 +110,7 @@ def owned_skill(directory):
 CODEX_RULE_MARKER = "# Installed by linux-native-computer-use"
 WINDOW_SUBCOMMANDS = ("select", "observe", "press", "set-text", "click", "toggle", "check", "uncheck",
                       "select-option", "expand", "collapse", "scroll", "set-value", "clear", "key", "wait",
-                      "status", "release", "sessions")
+                      "status", "release", "sessions", "grants")
 SKILL_MARKER = ".installed-by-linux-native-computer-use"
 
 
