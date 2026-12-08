@@ -254,3 +254,99 @@ def test_cli_parses_screenshot(monkeypatch):
 
 def test_x11_module_never_imports_gtk():
     assert "Gtk" not in vars(x11_capture) and "Gdk" not in vars(x11_capture)
+
+
+# -- review fixes ----------------------------------------------------------------------------
+
+def test_portal_is_not_asked_again_after_the_user_declines():
+    calls = []
+
+    def factory():
+        calls.append(1)
+        raise window_screenshot.PortalError("Start cancelled or denied (1)")
+
+    portal = PortalCapture(factory)
+    with pytest.raises(SessionError, match="cancelled"):
+        portal.frame()
+    with pytest.raises(SessionError, match="declined"):
+        portal.frame()
+    assert len(calls) == 1  # an agent cannot nag the person with repeated sharing dialogs
+
+
+def test_portal_is_not_asked_again_after_the_prompt_times_out():
+    calls = []
+
+    def factory():
+        calls.append(1)
+        raise window_screenshot.PortalError("Start timed out")
+
+    portal = PortalCapture(factory)
+    for _ in range(2):
+        with pytest.raises(SessionError):
+            portal.frame()
+    assert len(calls) == 1
+
+
+def test_portal_other_failures_may_be_retried():
+    calls = []
+
+    def factory():
+        calls.append(1)
+        raise window_screenshot.PortalError("CreateSession failed (2)")
+
+    portal = PortalCapture(factory)
+    for _ in range(2):
+        with pytest.raises(SessionError, match="failed"):
+            portal.frame()
+    assert len(calls) == 2
+
+
+class FakeDisplay:
+    def __init__(self, states=(), bypass=(), origin=(0, 0)):
+        self.states, self.bypass, self._origin = list(states), list(bypass), origin
+
+    def atom(self, name):
+        return {"_NET_WM_STATE_FULLSCREEN": 99}.get(name, 1)
+
+    def cardinals(self, window, name, kind="CARDINAL"):
+        return {"_NET_WM_STATE": self.states, "_NET_WM_BYPASS_COMPOSITOR": self.bypass}.get(name, [])
+
+    def origin(self, window):
+        return self._origin
+
+
+@pytest.mark.parametrize(("display", "message"), [
+    (FakeDisplay(states=[5, 99]), "full screen"),
+    (FakeDisplay(bypass=[1]), "bypass"),
+])
+def test_unredirected_windows_are_refused(display, message):
+    # A compositor may stop redirecting a full-screen window, so its pixels would be read from the
+    # screen and could include notifications or other windows on top.
+    with pytest.raises(X11Error, match=message):
+        x11_capture.require_redirected(display, 1)
+
+
+def test_redirected_windows_pass():
+    x11_capture.require_redirected(FakeDisplay(states=[5], bypass=[2]), 1)
+
+
+@pytest.mark.parametrize(("origin", "box", "ok"), [
+    ((0, 0), (0, 0, 1920, 1080), True),
+    ((-10, 0), (0, 0, 500, 500), False),
+    ((-10, 0), (20, 0, 400, 500), True),  # the off-screen part is only shadow, cropped away
+    ((1600, 900), (0, 0, 500, 500), False),
+])
+def test_off_screen_windows_get_a_clear_error(origin, box, ok):
+    display = FakeDisplay(origin=origin)
+    if ok:
+        x11_capture.require_on_screen(display, 1, box, (1920, 1080))
+    else:
+        with pytest.raises(X11Error, match="partly off screen"):
+            x11_capture.require_on_screen(display, 1, box, (1920, 1080))
+
+
+def test_registry_keeps_plugin_order_even_if_a_plugin_was_imported_first():
+    names = list(window_ops.load())
+    assert names.index("observe") < names.index("screenshot")
+    reordered = window_ops._ordered({"screenshot": window_ops.get("screenshot"), "observe": window_ops.get("observe")})
+    assert list(reordered) == ["observe", "screenshot"]

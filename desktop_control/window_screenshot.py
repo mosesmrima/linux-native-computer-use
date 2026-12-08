@@ -15,6 +15,7 @@ KEEP_SCREENSHOTS = 3
 PORTAL_PROMPT_SECONDS = 45  # below the CLI's 60 s request timeout
 PERSIST_WHILE_RUNNING = 1  # ScreenCast persist_mode: remember the choice while this session process runs
 HELPER_MISSING = "window capture helper"
+DECLINED_MARKERS = ("cancelled or denied", "timed out")  # PortalError texts from DesktopPortal.request
 
 
 class ScreenshotStore:
@@ -110,10 +111,23 @@ class PortalCapture:
         self.portal_factory, self.capture = portal_factory, capture
         self.session: Any = None
         self.restore_token: str | None = None
+        self.declined = False
 
     def _session(self) -> Any:
         if self.session is not None and not self.session.closed:
             return self.session
+        if self.declined:
+            # Never re-prompt in the same grant: an agent must not wear the person down with dialogs.
+            raise SessionError("The user declined (or did not answer) the window sharing dialog for this "
+                               "session; screenshots via the portal stay off until a new select")
+        try:
+            return self._open()
+        except PortalError as error:
+            if any(marker in str(error) for marker in DECLINED_MARKERS):
+                self.declined = True
+            raise
+
+    def _open(self) -> Any:
         self.session = self.portal_factory().start_capture(
             source_type=WINDOW, prompt_timeout=PORTAL_PROMPT_SECONDS,
             persist_mode=PERSIST_WHILE_RUNNING, restore_token=self.restore_token)

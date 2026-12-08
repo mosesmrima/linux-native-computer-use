@@ -240,12 +240,39 @@ def require_compositor(display: _Display) -> None:
         raise X11Error("No compositing manager is running, so a window capture could include other windows; refused")
 
 
+def require_redirected(display: _Display, xid: int) -> None:
+    """Refuse windows a compositor may unredirect (full screen, or asking to bypass compositing).
+
+    An unredirected window is drawn straight to the screen, so XGetImage would read screen pixels,
+    which can include notifications or other windows on top of it.
+    """
+    if display.atom("_NET_WM_STATE_FULLSCREEN") in display.cardinals(xid, "_NET_WM_STATE", "ATOM"):
+        raise X11Error("The approved window is full screen, where the compositor may draw it directly and "
+                       "other windows could appear in the capture; ask the user to leave full screen")
+    if display.cardinals(xid, "_NET_WM_BYPASS_COMPOSITOR")[:1] == [1]:
+        raise X11Error("The approved window asks to bypass the compositor, so a capture could include other "
+                       "windows; refused")
+
+
+def require_on_screen(display: _Display, xid: int, box: tuple[int, int, int, int],
+                      screen: tuple[int, int]) -> None:
+    """XGetImage fails (BadMatch) for any part of a window outside the screen; say so clearly."""
+    origin_x, origin_y = display.origin(xid)
+    x, y, width, height = box
+    left, top = origin_x + x, origin_y + y
+    if left < 0 or top < 0 or left + width > screen[0] or top + height > screen[1]:
+        raise X11Error("The approved window is partly off screen; ask the user to move it fully onto the screen")
+
+
 def grab(display: _Display, xid: int) -> tuple[bytes, int, int]:
     """Read the window's own pixels as RGBA, without client-side shadows."""
     attributes = display.attributes(xid)
     if attributes.map_state != _IS_VIEWABLE:
         raise X11Error("The approved window is minimized or hidden; ask the user to restore it")
+    require_redirected(display, xid)
     x, y, width, height = crop_box(attributes.width, attributes.height, display.cardinals(xid, "_GTK_FRAME_EXTENTS") or None)
+    root = display.attributes(display.lib.XDefaultRootWindow(display.handle))
+    require_on_screen(display, xid, (x, y, width, height), (root.width, root.height))
     image = display.lib.XGetImage(display.handle, xid, x, y, width, height, _ALL_PLANES, _Z_PIXMAP)
     if display.sync() or not image:
         raise X11Error("The X server refused to read the approved window's pixels")
