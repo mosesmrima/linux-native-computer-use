@@ -43,7 +43,21 @@ def action_names(node: Any) -> tuple[str, ...]:
     if action is None:
         return ()
     count = min(action.get_n_actions(), 32)
-    return tuple((action.get_action_name(index) or "").casefold() for index in range(count))
+    return tuple(action_name(action, index) for index in range(count))
+
+
+def action_name(action: Any, index: int) -> str:
+    """One action's name, or "" when the toolkit lists it but cannot name it.
+
+    GTK 4.14 can report a count and then answer "No action with index 0"; that action is unusable,
+    but it must not make the whole observe fail, and the positions of the others must not shift.
+    """
+    from gi.repository import GLib
+
+    try:
+        return (action.get_action_name(index) or "").casefold()
+    except GLib.Error:
+        return ""
 
 
 def _has(node: Any, state: Any) -> bool:

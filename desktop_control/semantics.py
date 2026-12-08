@@ -379,8 +379,10 @@ def activate_button_element(button, *, require_unique=False, check_authority=Non
     action = button.get_action_iface()
     if action is None:
         raise LookupError(f"The button {button.get_name()!r} does not expose actions")
+    from .element_actions import action_name
+
     indices = [index for index in range(action.get_n_actions())
-               if (action.get_action_name(index) or "").casefold() in {"click", "activate", "press"}]
+               if action_name(action, index) in {"click", "activate", "press"}]
     if not indices:
         raise LookupError(f"The button {button.get_name()!r} does not expose activation")
     if require_unique and len(indices) != 1:

@@ -143,3 +143,21 @@ def test_selection_iface_rejection_is_reported():
     tabs.selection = Refusing()
     with pytest.raises(RuntimeError):
         ea.perform_native(tabs, "select_option", {"value": "General"}, noop)
+
+
+def test_unnamable_action_does_not_break_observe_or_shift_indices():
+    from gi.repository import GLib
+
+    from desktop_control import element_actions
+
+    class Action:
+        def get_n_actions(self):
+            return 2
+
+        def get_action_name(self, index):
+            if index == 0:
+                raise GLib.Error("No action with index 0")
+            return "Click"
+
+    node = type("Node", (), {"get_action_iface": lambda self: Action()})()
+    assert element_actions.action_names(node) == ("", "click")
