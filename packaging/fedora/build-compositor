@@ -110,6 +110,8 @@ def build_plugin(pin: fc.DesktopPin, buildroot: Path, work: Path) -> Path:
     source = work / "plugin"
     shutil.copytree(KWIN_NATIVE, source, ignore=shutil.ignore_patterns("tests", "*.patch"))
     run("patch", "-p1", "--fuzz=0", "-i", ROOT / pin.plugin_patch, cwd=source)
+    for config in (buildroot / "usr/lib64/cmake/KWin").glob("KWinTargets*.cmake"):
+        config.write_text(fc.relocate_cmake(config.read_text(), str(buildroot)))
     build = work / "plugin-build"
     run("cmake", "-S", source, "-B", build, "-DCMAKE_BUILD_TYPE=RelWithDebInfo", f"-DCMAKE_PREFIX_PATH={buildroot}/usr",
         "-DCMAKE_INSTALL_PREFIX=/usr", "-DKDE_INSTALL_USE_QT_SYS_PATHS=ON",

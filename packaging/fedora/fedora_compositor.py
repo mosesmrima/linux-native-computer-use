@@ -222,3 +222,13 @@ def write_source_tarball(root: Path, paths: list[str], output: Path, prefix: str
     with output.open("wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0, filename="") as compressed:
         compressed.write(buffer.getvalue())
     return output
+
+
+def relocate_cmake(text: str, buildroot: str) -> str:
+    """Point KWin's exported CMake targets at the staged build root instead of /usr.
+
+    KWin installs absolute paths into KWinTargets*.cmake. Only KWin's own library and headers
+    move; every other dependency stays on the system. Applying it twice changes nothing.
+    """
+    root = buildroot.rstrip("/")
+    return re.sub(r'(?<=[";])/usr/(include/kwin|lib64/libkwin)', lambda m: f"{root}/usr/{m.group(1)}", text)

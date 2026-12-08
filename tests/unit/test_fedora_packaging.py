@@ -167,3 +167,12 @@ def test_workflow_matrix_and_permissions():
         assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", line), line
     assert "persist-credentials: false" in text
     assert re.search(r"fedora:42@sha256:[0-9a-f]{64}", text)
+
+
+def test_relocate_cmake_points_absolute_paths_at_the_build_root():
+    text = ('INTERFACE_INCLUDE_DIRECTORIES "/usr/include/kwin;/usr/include/kwin/x;/usr/include/KF6"\n'
+            'IMPORTED_LOCATION_RELWITHDEBINFO "/usr/lib64/libkwin.so.6.6.4"\n')
+    result = fc.relocate_cmake(text, "/var/tmp/b")
+    assert '"/var/tmp/b/usr/include/kwin;/var/tmp/b/usr/include/kwin/x;/usr/include/KF6"' in result
+    assert '"/var/tmp/b/usr/lib64/libkwin.so.6.6.4"' in result
+    assert fc.relocate_cmake(result, "/var/tmp/b") == result
