@@ -12,6 +12,7 @@ content in the effect is untrusted data, exactly like ``observe`` output.
 from __future__ import annotations
 
 import difflib
+import re
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -22,6 +23,7 @@ POLL_SECONDS = 0.05
 MAX_CHANGES = 8
 MAX_VALUE = 120  # characters of a value kept in the witness and shown in a diff
 MAX_NODES = 256
+_IDENTIFIER = re.compile(r"[a-z][a-z_]{0,39}")  # agent-desktop verdicts: observed, delivered_verified, ...
 # States an action can flip. Focus and window activity are left out: the person at the desktop
 # changes them all the time, so they would make a no-op look like an effect.
 TRACKED_STATES = frozenset({
@@ -204,7 +206,8 @@ class Verifier:
             raise
         except _READ_ERRORS + _gi_errors() as error:
             effect = {"verified": False, "error": f"could not read the window after the action: {error}"}
-        if adapter and adapter.get("effect") == "observed" and "text_matches" not in effect:
+        # For set-text only the read-back decides, even when that read failed.
+        if adapter and adapter.get("effect") == "observed" and probe.expected_text is None:
             effect["verified"] = True
         return _with_adapter(effect, adapter)
 
@@ -254,14 +257,19 @@ def _gi_errors() -> tuple[type[BaseException], ...]:
     return (GLib.Error,)
 
 
+def _identifier(value: Any) -> bool:
+    return isinstance(value, str) and _IDENTIFIER.fullmatch(value) is not None
+
+
 def summarize_adapter(data: Any) -> dict[str, Any] | None:
-    """Keep the parts of an agent-desktop action reply that describe its effect, bounded in size."""
+    """Keep agent-desktop's effect verdicts (short identifiers such as "observed") from an action reply.
+
+    Its ``details.witness_diff`` and ``post_state`` are dropped on purpose: agent-desktop reads the
+    window without our protected-field filter, so they could carry password text. Our own diff is
+    built from the same filtered subtree ``observe`` reads.
+    """
     if not isinstance(data, dict):
         return None
-    summary = {key: data[key] for key in ("effect", "disposition") if isinstance(data.get(key), str)}
-    details = data.get("details") if isinstance(data.get("details"), dict) else {}
-    witness = details.get("witness_diff")
-    if witness is not None:
-        summary["witness_diff"] = _trim(str(witness) if not isinstance(witness, str) else witness)
+    summary = {key: data[key] for key in ("effect", "disposition") if _identifier(data.get(key))}
     return summary or None
 

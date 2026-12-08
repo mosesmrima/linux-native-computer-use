@@ -69,6 +69,11 @@ def top_level_windows(app):
             yield child
 
 
+def new_handle():
+    """An unguessable single-use handle (128 bits). Hex, so it never starts with "-" like an option."""
+    return secrets.token_hex(16)
+
+
 @dataclass(frozen=True)
 class ObservedControl:
     ref: AccessibleRef
@@ -161,13 +166,13 @@ class SemanticWindow:
         for node, depth in elements(self._root(), accept=self._same_provider):
             entry = {"name": node.get_name(), "role": node.get_role_name(), "depth": depth}
             if enabled_button(node):
-                handle = secrets.token_urlsafe(16)
+                handle = new_handle()
                 observed[handle] = ObservedControl(AccessibleRef.from_node(node), "button")
                 entry["button"] = handle
             elif editable_field(node):
                 old = complete_field_text(node)
                 if old is not None:
-                    handle = secrets.token_urlsafe(16)
+                    handle = new_handle()
                     observed[handle] = ObservedControl(AccessibleRef.from_node(node), "editable", old)
                     entry.update(editable=handle, text=old)
             tree.append(entry)

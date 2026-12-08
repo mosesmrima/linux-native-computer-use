@@ -132,6 +132,22 @@ def test_read_failures_become_an_unverified_effect_but_revocation_propagates():
         Verifier(read=revoked).before(object(), "press", {"button": "h"})
 
 
+def test_adapter_observed_never_verifies_set_text_whose_read_back_failed():
+    reads = iter([(node("f", value="old"),)])
+
+    def read(_scope):
+        try:
+            return next(reads)
+        except StopIteration:
+            raise LookupError("field gone") from None
+
+    check = Verifier(read=read, read_field=lambda _s, _r: "new", field_ref=lambda _s, _h: "ref")
+    probe = check.before(object(), "set_text", {"editable": "h", "text": "new"})
+    effect = check.after(probe, {"accepted": True, "adapter_effect": {"effect": "observed"}})
+    assert effect["verified"] is False
+    assert "field gone" in effect["error"]
+
+
 def test_attach_keeps_result_keys_and_adds_effect():
     check, _ = verifier([(node("0"),), (node("1"),)])
     probe = check.before(object(), "press", {"button": "h"})
