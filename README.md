@@ -47,7 +47,7 @@ Stop access any time with `linux-window release`, `codex-window stop`, the notif
 | Visual (Qt) | `codex-window --visual --prompt …` | Qt 6 Widgets app started with `codex-window launch` | Window image, clicks and text |
 | Monitor | `python3 -m desktop_control codex-window --monitor ask …` | XDG portal consent | See a whole monitor and send input to it |
 
-On GNOME Wayland every agent command works, with two kinds of exception. `key` reaches only the focused window. Popup openers that would need the pointer are refused with a reason. See [linux-window on Wayland](docs/wayland.md) for the full matrix.
+On GNOME Wayland every agent command works, with two kinds of exception. `key` reaches only the focused window (and needs the default agent-desktop adapter). Popup openers that would need the pointer are refused with a reason. See [linux-window on Wayland](docs/wayland.md) for the full matrix.
 
 ## Requirements
 

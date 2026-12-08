@@ -83,3 +83,27 @@ def test_portal_fallback_empty_frame_is_a_session_error(monkeypatch):
     portal = PortalCapture(factory, capture=helper_missing, capture_raw=lambda *_a: (CLEAR * 4, (2, 2)))
     with pytest.raises(SessionError, match="no visible pixels"):
         portal.frame()
+
+
+def padded(rows: list[str], pad: int) -> tuple[bytes, int, int]:
+    """Like image(), but every row is followed by pad bytes (a buffer whose stride exceeds width * 4)."""
+    rgba, width, height = image(rows)
+    stride = width * 4
+    return b"".join(rgba[y * stride:(y + 1) * stride] + b"\xee" * pad for y in range(height)), width, height
+
+
+def test_crop_honours_a_padded_row_stride():
+    rgba, width, height = padded(["....", ".##.", "...."], pad=16)
+    cropped, w, h = crop_to_content(rgba, width, height)
+    assert (w, h) == (2, 1)
+    assert cropped == OPAQUE * 2
+
+
+def test_crop_repacks_a_padded_frame_without_margins():
+    rgba, width, height = padded(["##", "##"], pad=8)
+    assert crop_to_content(rgba, width, height) == (OPAQUE * 4, 2, 2)
+
+
+def test_crop_rejects_a_buffer_that_is_not_whole_rows():
+    with pytest.raises(ValueError, match="size"):
+        crop_to_content(OPAQUE * 4 + b"\0", 2, 2)

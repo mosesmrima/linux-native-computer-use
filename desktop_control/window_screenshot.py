@@ -92,19 +92,24 @@ def rescale_png(png: bytes, *, max_width: int | None) -> tuple[bytes, int, int]:
     return _pixbuf_to_png(loader.get_pixbuf(), max_width)
 
 
+def _row_stride(rgba: bytes, width: int, height: int) -> int:
+    """Bytes per row: width * 4, or more when the buffer pads its rows (a GStreamer video stride)."""
+    if width <= 0 or height <= 0 or len(rgba) % height or len(rgba) // height < width * 4:
+        raise ValueError(f"RGBA buffer of {len(rgba)} bytes does not match its size {width}x{height}")
+    return len(rgba) // height
+
+
 def crop_to_content(rgba: bytes, width: int, height: int) -> tuple[bytes, int, int]:
-    """Trim fully transparent margins (alpha 0) from an RGBA frame.
+    """Trim fully transparent margins (alpha 0) from an RGBA frame; returns tightly packed rows.
 
     Without the native helper's crop metadata, GNOME's window cast is a monitor-sized buffer holding
     the window (and its shadow) surrounded by transparent pixels; this keeps the visible part.
     """
-    if width <= 0 or height <= 0 or len(rgba) < width * height * 4:
-        raise ValueError(f"RGBA buffer does not match its size {width}x{height}")
-    alpha = rgba[3:width * height * 4:4]
+    stride = _row_stride(rgba, width, height)
     top = left = None
     bottom = right = -1
     for y in range(height):
-        row = alpha[y * width:(y + 1) * width]
+        row = rgba[y * stride + 3:y * stride + width * 4:4]
         visible = row.lstrip(b"\0")
         if not visible:
             continue
@@ -116,9 +121,9 @@ def crop_to_content(rgba: bytes, width: int, height: int) -> tuple[bytes, int, i
     if top is None or left is None:
         raise RuntimeError("The shared window produced a frame with no visible pixels (is it minimized or "
                            "hidden?)")
-    if (left, top, right, bottom) == (0, 0, width - 1, height - 1):
+    if (left, top, right, bottom, stride) == (0, 0, width - 1, height - 1, width * 4):
         return rgba, width, height
-    stride, span = width * 4, (right - left + 1) * 4
+    span = (right - left + 1) * 4
     rows = (rgba[y * stride + left * 4:y * stride + left * 4 + span] for y in range(top, bottom + 1))
     return b"".join(rows), right - left + 1, bottom - top + 1
 
