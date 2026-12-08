@@ -5,8 +5,8 @@ background process keeps that one grant open and answers later commands (``obser
 ``set-text``, ``status``, ``release``) over a private Unix socket. The agent's own model does the
 reasoning; this process only enforces scope and revocation.
 
-Access ends with ``release``, ``stop``, the desktop notification's Stop action, the window closing,
-or after an idle timeout.
+Access ends with ``release``, ``stop``, the desktop notification's or tray indicator's Stop action,
+the window closing, or after an idle timeout.
 """
 
 from __future__ import annotations
@@ -233,6 +233,7 @@ class WindowGrant:
     def select(self, pid: int | None) -> dict[str, Any]:
         from .codex_window import WindowTools
         from .semantics import SemanticWindow, application_for_pid, window_writer
+        from .status_indicator import attach_indicator
         from .vercel_accessibility import VercelWindow, agent_desktop_binary
         from .window_access import WindowAccessSession
         from .window_picker import choose_window
@@ -252,6 +253,9 @@ class WindowGrant:
             "application": app.get_name() or "Application", "pid": owner,
             "adapter": "vercel" if use_vercel else "atspi",
         }
+        # A tray indicator while the grant lasts; the notification sent above stays in every case.
+        tray = attach_indicator(self.resources, self.gate.bus, self.description, self.gate.revoke)
+        self.description["tray_indicator"] = tray
         return self.description
 
     def require_open(self) -> None:

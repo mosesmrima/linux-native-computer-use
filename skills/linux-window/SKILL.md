@@ -42,6 +42,7 @@ Other commands: `linux-window status`, `linux-window sessions`, `linux-window --
 - Stay inside the task the user gave. Ask before irreversible actions (sending, deleting, purchasing, submitting forms).
 - Password fields are never exposed; do not ask the user to reveal them.
 - If a command says access ended, the user revoked it or closed the window: tell them, and only `select` again if they still want you to continue.
+- While you hold a window, the user sees it: a desktop notification and, where the desktop has a tray, an indicator reading "Agent controlling *title* (*app*)" with a **Stop agent access** item. `"tray_indicator": true` in `select`/`status` output means the tray shows it. You cannot click either; do not try.
 - Errors go to stderr with exit status 1 and say what to do next.
 
 ## Troubleshooting
