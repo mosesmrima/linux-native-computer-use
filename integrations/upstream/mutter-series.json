@@ -1,0 +1,173 @@
+{
+  "upstream": {"repository": "https://gitlab.gnome.org/GNOME/mutter.git", "tag": "48.7"},
+  "patch": "native/mutter-window-control/mutter-48.7.patch",
+  "commits": [
+    {
+      "subject": "wayland/gtk-shell: Add gtk_surface1.set_a11y_properties (version 7)",
+      "body": [
+        "Let a client publish the unique accessibility-bus name and object path",
+        "of the AT-SPI root that belongs to a toplevel surface. The compositor",
+        "only stores well-formed values (unique bus name, non-root object path,",
+        "bounded length) and never trusts them on their own: a consumer must",
+        "still compare the bus peer credentials with the Wayland client.",
+        "",
+        "This gives a trusted window picker a way to bind one user choice to",
+        "both the pixels of a window and its accessibility subtree, instead of",
+        "guessing from titles or PIDs, which several windows can share.",
+        "",
+        "The matching client side is a small GTK change that calls the request",
+        "from its Wayland toplevel once the AT-SPI root is registered."
+      ],
+      "files": {
+        "src/wayland/protocol/gtk-shell.xml": "all",
+        "src/wayland/meta-wayland-versions.h": "all",
+        "src/wayland/meta-wayland-gtk-shell.c": [[40, 41], [71, 72], [320, 334], [350, 350], [364, 365]]
+      }
+    },
+    {
+      "subject": "wayland: Add helpers to move one client's devices between seats",
+      "body": [
+        "meta_wayland_keyboard_route_client() and meta_wayland_pointer_route_client()",
+        "move the existing wl_keyboard and wl_pointer (plus relative-pointer and",
+        "gesture) resources of a single wl_client from one MetaWaylandSeat to",
+        "another, keeping their protocol object IDs. The keyboard receives the",
+        "keymap and repeat info of its new seat.",
+        "",
+        "The pointer helper refuses to move a client that currently holds the",
+        "source pointer focus, so no button or implicit-grab state is carried",
+        "across. Callers are added in a following commit."
+      ],
+      "files": {
+        "src/wayland/meta-wayland-keyboard.h": [[88, 91]],
+        "src/wayland/meta-wayland-keyboard.c": [[962, 985]],
+        "src/wayland/meta-wayland-pointer.h": "all",
+        "src/wayland/meta-wayland-pointer.c": "all"
+      }
+    },
+    {
+      "subject": "wayland/seat: Add unadvertised per-window grant seats",
+      "body": [
+        "When window control is enabled the compositor creates a small, fixed",
+        "number of extra MetaWaylandSeats. They are never published as wl_seat",
+        "globals, so clients cannot discover or bind them. A grant ties one of",
+        "these seats to exactly one wl_client and one toplevel surface, and is",
+        "released when that surface is destroyed or at compositor shutdown.",
+        "",
+        "While a grant is routed, wl_seat.get_pointer and get_keyboard requests",
+        "from the granted client resolve to the grant seat. Every other client",
+        "keeps using the physical seat unchanged, so ordinary input, focus and",
+        "keymaps are unaffected while no grant exists.",
+        "",
+        "The feature is opt-in. This experimental version is gated by the",
+        "NATIVE_WINDOW_CONTROL=1 environment variable; an upstream version",
+        "would replace that with a setting owned by the shell or a portal",
+        "backend."
+      ],
+      "files": {
+        "src/wayland/meta-wayland-private.h": "all",
+        "src/wayland/meta-wayland.c": "all",
+        "src/wayland/meta-wayland-seat.c": [[28, 28], [48, 48], [59, 59], [185, 190], [286, 287], [317, 331], [349, 353]],
+        "src/wayland/trial-seat.inc": [[1, 6], [17, 18], [20, 20], [28, 130], [143, 152]]
+      }
+    },
+    {
+      "subject": "wayland/seat: End a window grant when the user interacts with its client",
+      "body": [
+        "The human always wins. Whenever the physical seat is about to give",
+        "keyboard focus, pointer focus or a touch point to a surface of a",
+        "client that holds a grant, release the grant first: its devices move",
+        "back to the physical seat and the human event is delivered normally.",
+        "",
+        "A new grant requires a fresh selection in the trusted picker."
+      ],
+      "files": {
+        "src/wayland/meta-wayland-seat.c": [[225, 225], [496, 500], [580, 580]],
+        "src/wayland/trial-seat.inc": [[131, 142]]
+      }
+    },
+    {
+      "subject": "wayland: Withhold selections, activation and grabs from a granted client",
+      "body": [
+        "Input injected through a grant must not become a way to reach",
+        "desktop-wide state. While a client holds a grant:",
+        "",
+        " - wl_data_offer.receive and the primary-selection equivalent close",
+        "   the file descriptor instead of transferring the human's clipboard",
+        "   or primary selection;",
+        " - xdg_activation_v1.activate is ignored, so the agent cannot steal",
+        "   focus or raise windows;",
+        " - meta_wayland_seat_get_grab_info() refuses the client, so serials",
+        "   cannot start interactive move/resize, popup grabs or window menus.",
+        "",
+        "Applications keep data they legitimately received before the grant."
+      ],
+      "files": {
+        "src/wayland/meta-wayland-data-offer.c": "all",
+        "src/wayland/meta-wayland-data-offer-primary.c": "all",
+        "src/wayland/meta-wayland-activation.c": "all",
+        "src/wayland/meta-wayland-seat.c": [[622, 625]]
+      }
+    },
+    {
+      "subject": "wayland/keyboard: Add bounded text and key-chord synthesis for grant keyboards",
+      "body": [
+        "Three helpers synthesize keyboard input on a grant keyboard only;",
+        "each refuses to run on the physical seat's keyboard.",
+        "",
+        " - type_printable() maps printable ASCII through the client's current",
+        "   keymap, using only unmodified, Shift and level-three keys from the",
+        "   alphanumeric block. Shortcut modifiers are never searched.",
+        " - key() sends one entry of a fixed allow-list of editing and",
+        "   navigation chords (Return, BackSpace, Tab, Escape, arrows, Home,",
+        "   End, Delete, Ctrl+a, Ctrl+z, Shift+Left, Shift+Right).",
+        " - unicode() sends up to 256 printable code points by temporarily",
+        "   sending the focused client private one-level keymaps built on",
+        "   ordinary letter keycodes, then restores the original keymap. All",
+        "   file descriptors are reserved before the first key is sent and no",
+        "   seat-global keymap changes.",
+        "",
+        "Modifier state lives in a private xkb_state for the duration of the",
+        "call and is re-broadcast afterwards. meta_wayland_keyboard_broadcast_key()",
+        "becomes non-static for these helpers."
+      ],
+      "files": {
+        "src/wayland/meta-wayland-keyboard.h": [[59, 60], [92, 94]],
+        "src/wayland/meta-wayland-keyboard.c": [[58, 59], [269, 269], [986, 1386]]
+      }
+    },
+    {
+      "subject": "wayland: Add window-control entry points for capture and input",
+      "body": [
+        "Expose a minimal in-process API for a trusted shell component (a",
+        "window picker in GNOME Shell) that has obtained the user's consent",
+        "for one window:",
+        "",
+        " - begin/active/stop manage a grant for a normal Wayland toplevel;",
+        " - capture returns a PNG of that window's actor only, limited to",
+        "   4 megapixels, refusing windows with subsurfaces;",
+        " - click, drag and scroll deliver wl_pointer events at window-local",
+        "   coordinates on the grant seat, after checking the surface input",
+        "   region (the whole swept rectangle for a drag);",
+        " - type, key and unicode use the grant keyboard helpers;",
+        " - accessible_ref returns the gtk_surface1 a11y tuple of the window.",
+        "",
+        "Input is refused while the physical pointer is on, or holds an",
+        "implicit grab on, any surface of the granted client, while a touch",
+        "sequence is active, or while that client owns the focused window.",
+        "The physical seat's focus never moves.",
+        "",
+        "This is posted as an RFC. The meta_trial_* names, the exported",
+        "functions and the environment gate are the experimental surface we",
+        "shipped; we expect review to move the consent and D-Bus surface into",
+        "GNOME Shell / xdg-desktop-portal-gnome and to replace this API with",
+        "a private interface between them and Mutter."
+      ],
+      "files": {
+        "src/wayland/trial-seat.inc": "all",
+        "src/wayland/meta-wayland-keyboard.h": "all",
+        "src/wayland/meta-wayland-keyboard.c": "all",
+        "src/wayland/meta-wayland-gtk-shell.c": "all"
+      }
+    }
+  ]
+}

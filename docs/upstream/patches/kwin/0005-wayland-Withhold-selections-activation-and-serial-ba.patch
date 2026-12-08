@@ -1,0 +1,227 @@
+From 79113c934aed7fcfa7004062b42a2935dbc3c672 Mon Sep 17 00:00:00 2001
+From: Moses Mrima <49630607+mosesmrima@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 12:00:00 +0000
+Subject: [PATCH 5/6] wayland: Withhold selections, activation and serial-based
+ requests from claimed clients
+
+Events injected through a claim must not unlock desktop-wide
+actions. While a client is claimed:
+
+ - wl_data_offer, primary-selection and wlr data-control receive
+   requests close the fd instead of transferring the user's data,
+   and data-control set_selection requests are ignored;
+ - xdg_activation_v1.activate is ignored and new activation tokens
+   are returned empty;
+ - wl_data_device/primary-selection set_selection, xdg_toplevel
+   move, resize and show_window_menu, and xdg_popup.grab are refused.
+
+After the claim ends, serials issued before the release are still
+refused for these requests, so an agent-generated serial cannot be
+replayed once the client is back on the physical seat.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/wayland/datacontroldevice_v1.cpp      |  6 ++++++
+ src/wayland/datacontroloffer_v1.cpp       |  6 ++++++
+ src/wayland/datadevice.cpp                |  3 +++
+ src/wayland/dataoffer.cpp                 |  6 ++++++
+ src/wayland/primaryselectiondevice_v1.cpp |  3 +++
+ src/wayland/primaryselectionoffer_v1.cpp  |  6 ++++++
+ src/wayland/xdgactivation_v1.cpp          |  8 ++++++++
+ src/wayland/xdgshell.cpp                  | 12 ++++++++++++
+ 8 files changed, 50 insertions(+)
+
+diff --git a/src/wayland/datacontroldevice_v1.cpp b/src/wayland/datacontroldevice_v1.cpp
+index 41ef009b5e..7b35e0acdc 100644
+--- a/src/wayland/datacontroldevice_v1.cpp
++++ b/src/wayland/datacontroldevice_v1.cpp
+@@ -46,6 +46,9 @@ DataControlDeviceV1InterfacePrivate::DataControlDeviceV1InterfacePrivate(DataCon
+ 
+ void DataControlDeviceV1InterfacePrivate::zwlr_data_control_device_v1_set_selection(Resource *resource, wl_resource *source)
+ {
++    if (SeatInterface::windowInputOwnsClient(resource->client())) {
++        return;
++    }
+     DataControlSourceV1Interface *dataSource = nullptr;
+ 
+     if (source) {
+@@ -65,6 +68,9 @@ void DataControlDeviceV1InterfacePrivate::zwlr_data_control_device_v1_set_select
+ 
+ void DataControlDeviceV1InterfacePrivate::zwlr_data_control_device_v1_set_primary_selection(Resource *resource, wl_resource *source)
+ {
++    if (SeatInterface::windowInputOwnsClient(resource->client())) {
++        return;
++    }
+     DataControlSourceV1Interface *dataSource = nullptr;
+ 
+     if (source) {
+diff --git a/src/wayland/datacontroloffer_v1.cpp b/src/wayland/datacontroloffer_v1.cpp
+index d34f6eb65d..a322dcc22f 100644
+--- a/src/wayland/datacontroloffer_v1.cpp
++++ b/src/wayland/datacontroloffer_v1.cpp
+@@ -14,6 +14,8 @@
+ // system
+ #include <unistd.h>
+ 
++#include "seat.h"
++
+ namespace KWin
+ {
+ class DataControlOfferV1InterfacePrivate : public QtWaylandServer::zwlr_data_control_offer_v1
+@@ -49,6 +51,10 @@ void DataControlOfferV1InterfacePrivate::zwlr_data_control_offer_v1_destroy_reso
+ 
+ void DataControlOfferV1InterfacePrivate::zwlr_data_control_offer_v1_receive(Resource *resource, const QString &mimeType, qint32 fd)
+ {
++    if (SeatInterface::windowInputOwnsClient(resource->client())) {
++        close(fd);
++        return;
++    }
+     if (!source) {
+         close(fd);
+         return;
+diff --git a/src/wayland/datadevice.cpp b/src/wayland/datadevice.cpp
+index 2c50e5ec5f..856d76eaca 100644
+--- a/src/wayland/datadevice.cpp
++++ b/src/wayland/datadevice.cpp
+@@ -121,6 +121,9 @@ void DataDeviceInterfacePrivate::data_device_start_drag(Resource *resource,
+ 
+ void DataDeviceInterfacePrivate::data_device_set_selection(Resource *resource, wl_resource *source, uint32_t serial)
+ {
++    if (SeatInterface::rejectsWindowInputSerial(resource->client(), serial)) {
++        return;
++    }
+     DataSourceInterface *dataSource = DataSourceInterface::get(source);
+ 
+     if (dataSource && dataSource->supportedDragAndDropActions() && wl_resource_get_version(dataSource->resource()) >= WL_DATA_SOURCE_ACTION_SINCE_VERSION) {
+diff --git a/src/wayland/dataoffer.cpp b/src/wayland/dataoffer.cpp
+index 79d8f32034..f0ba941040 100644
+--- a/src/wayland/dataoffer.cpp
++++ b/src/wayland/dataoffer.cpp
+@@ -16,6 +16,8 @@
+ // system
+ #include <unistd.h>
+ 
++#include "seat.h"
++
+ namespace KWin
+ {
+ class DataOfferInterfacePrivate : public QtWaylandServer::wl_data_offer
+@@ -59,6 +61,10 @@ void DataOfferInterfacePrivate::data_offer_accept(Resource *resource, uint32_t s
+ 
+ void DataOfferInterfacePrivate::data_offer_receive(Resource *resource, const QString &mime_type, int32_t fd)
+ {
++    if (SeatInterface::windowInputOwnsClient(resource->client())) {
++        close(fd);
++        return;
++    }
+     if (!source) {
+         close(fd);
+         return;
+diff --git a/src/wayland/primaryselectiondevice_v1.cpp b/src/wayland/primaryselectiondevice_v1.cpp
+index 9e51c12782..ad20bce35a 100644
+--- a/src/wayland/primaryselectiondevice_v1.cpp
++++ b/src/wayland/primaryselectiondevice_v1.cpp
+@@ -47,6 +47,9 @@ PrimarySelectionDeviceV1InterfacePrivate::PrimarySelectionDeviceV1InterfacePriva
+ 
+ void PrimarySelectionDeviceV1InterfacePrivate::zwp_primary_selection_device_v1_set_selection(Resource *resource, wl_resource *source, uint32_t serial)
+ {
++    if (SeatInterface::rejectsWindowInputSerial(resource->client(), serial)) {
++        return;
++    }
+     PrimarySelectionSourceV1Interface *dataSource = nullptr;
+ 
+     if (source) {
+diff --git a/src/wayland/primaryselectionoffer_v1.cpp b/src/wayland/primaryselectionoffer_v1.cpp
+index df60cf8157..632052a21d 100644
+--- a/src/wayland/primaryselectionoffer_v1.cpp
++++ b/src/wayland/primaryselectionoffer_v1.cpp
+@@ -14,6 +14,8 @@
+ // system
+ #include <unistd.h>
+ 
++#include "seat.h"
++
+ namespace KWin
+ {
+ class PrimarySelectionOfferV1InterfacePrivate : public QtWaylandServer::zwp_primary_selection_offer_v1
+@@ -51,6 +53,10 @@ void PrimarySelectionOfferV1InterfacePrivate::zwp_primary_selection_offer_v1_des
+ 
+ void PrimarySelectionOfferV1InterfacePrivate::zwp_primary_selection_offer_v1_receive(Resource *resource, const QString &mimeType, qint32 fd)
+ {
++    if (SeatInterface::windowInputOwnsClient(resource->client())) {
++        close(fd);
++        return;
++    }
+     if (!source) {
+         close(fd);
+         return;
+diff --git a/src/wayland/xdgactivation_v1.cpp b/src/wayland/xdgactivation_v1.cpp
+index 003dc6406a..f9aab3e9ee 100644
+--- a/src/wayland/xdgactivation_v1.cpp
++++ b/src/wayland/xdgactivation_v1.cpp
+@@ -63,6 +63,11 @@ void XdgActivationTokenV1Interface::xdg_activation_token_v1_set_surface(Resource
+ 
+ void XdgActivationTokenV1Interface::xdg_activation_token_v1_commit(Resource *resource)
+ {
++    if (SeatInterface::rejectsWindowInputSerial(resource->client(), m_serial)) {
++        m_committed = true;
++        send_done(resource->handle, QString());
++        return;
++    }
+     QString token;
+     if (m_creator) {
+         token = m_creator(m_client, m_surface, m_serial, SeatInterface::get(m_seat), m_appId);
+@@ -113,6 +118,9 @@ void XdgActivationV1InterfacePrivate::xdg_activation_v1_get_activation_token(Res
+ 
+ void XdgActivationV1InterfacePrivate::xdg_activation_v1_activate(Resource *resource, const QString &token, struct ::wl_resource *surface)
+ {
++    if (SeatInterface::windowInputOwnsClient(resource->client())) {
++        return;
++    }
+     Q_EMIT q->activateRequested(SurfaceInterface::get(surface), token);
+ }
+ 
+diff --git a/src/wayland/xdgshell.cpp b/src/wayland/xdgshell.cpp
+index e30993dc4f..391646aa1f 100644
+--- a/src/wayland/xdgshell.cpp
++++ b/src/wayland/xdgshell.cpp
+@@ -434,6 +434,9 @@ void XdgToplevelInterfacePrivate::xdg_toplevel_set_app_id(Resource *resource, co
+ 
+ void XdgToplevelInterfacePrivate::xdg_toplevel_show_window_menu(Resource *resource, ::wl_resource *seatResource, uint32_t serial, int32_t x, int32_t y)
+ {
++    if (SeatInterface::rejectsWindowInputSerial(resource->client(), serial)) {
++        return;
++    }
+     auto xdgSurfacePrivate = XdgSurfaceInterfacePrivate::get(xdgSurface);
+ 
+     if (!xdgSurfacePrivate->isConfigured) {
+@@ -447,6 +450,9 @@ void XdgToplevelInterfacePrivate::xdg_toplevel_show_window_menu(Resource *resour
+ 
+ void XdgToplevelInterfacePrivate::xdg_toplevel_move(Resource *resource, ::wl_resource *seatResource, uint32_t serial)
+ {
++    if (SeatInterface::rejectsWindowInputSerial(resource->client(), serial)) {
++        return;
++    }
+     auto xdgSurfacePrivate = XdgSurfaceInterfacePrivate::get(xdgSurface);
+ 
+     if (!xdgSurfacePrivate->isConfigured) {
+@@ -460,6 +466,9 @@ void XdgToplevelInterfacePrivate::xdg_toplevel_move(Resource *resource, ::wl_res
+ 
+ void XdgToplevelInterfacePrivate::xdg_toplevel_resize(Resource *resource, ::wl_resource *seatResource, uint32_t serial, uint32_t xdgEdges)
+ {
++    if (SeatInterface::rejectsWindowInputSerial(resource->client(), serial)) {
++        return;
++    }
+     auto xdgSurfacePrivate = XdgSurfaceInterfacePrivate::get(xdgSurface);
+ 
+     if (!xdgSurfacePrivate->isConfigured) {
+@@ -765,6 +774,9 @@ void XdgPopupInterfacePrivate::xdg_popup_destroy(Resource *resource)
+ 
+ void XdgPopupInterfacePrivate::xdg_popup_grab(Resource *resource, ::wl_resource *seatHandle, uint32_t serial)
+ {
++    if (SeatInterface::rejectsWindowInputSerial(resource->client(), serial)) {
++        return;
++    }
+     if (xdgSurface->surface()->buffer()) {
+         wl_resource_post_error(resource->handle, error_invalid_grab, "xdg_surface is already mapped");
+         return;

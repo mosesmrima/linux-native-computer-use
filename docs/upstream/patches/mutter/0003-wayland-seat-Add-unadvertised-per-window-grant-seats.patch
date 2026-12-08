@@ -1,0 +1,295 @@
+From 8edd7af2859d11857ff90033cdd784e1284ce38f Mon Sep 17 00:00:00 2001
+From: Moses Mrima <49630607+mosesmrima@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 12:00:00 +0000
+Subject: [PATCH 3/7] wayland/seat: Add unadvertised per-window grant seats
+
+When window control is enabled the compositor creates a small, fixed
+number of extra MetaWaylandSeats. They are never published as wl_seat
+globals, so clients cannot discover or bind them. A grant ties one of
+these seats to exactly one wl_client and one toplevel surface, and is
+released when that surface is destroyed or at compositor shutdown.
+
+While a grant is routed, wl_seat.get_pointer and get_keyboard requests
+from the granted client resolve to the grant seat. Every other client
+keeps using the physical seat unchanged, so ordinary input, focus and
+keymaps are unaffected while no grant exists.
+
+The feature is opt-in. This experimental version is gated by the
+NATIVE_WINDOW_CONTROL=1 environment variable; an upstream version
+would replace that with a setting owned by the shell or a portal
+backend.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/wayland/meta-wayland-private.h |  16 ++++
+ src/wayland/meta-wayland-seat.c    |  34 ++++++--
+ src/wayland/meta-wayland.c         |   1 +
+ src/wayland/trial-seat.inc         | 122 +++++++++++++++++++++++++++++
+ 4 files changed, 166 insertions(+), 7 deletions(-)
+ create mode 100644 src/wayland/trial-seat.inc
+
+diff --git a/src/wayland/meta-wayland-private.h b/src/wayland/meta-wayland-private.h
+index 3025728c3..de931aba0 100644
+--- a/src/wayland/meta-wayland-private.h
++++ b/src/wayland/meta-wayland-private.h
+@@ -81,6 +81,21 @@ struct _MetaXWaylandManager
+   double highest_monitor_scale;
+ };
+ 
++/* Hidden seats stay alive until compositor shutdown. Neither seat is published
++ * as a wl_global. Each occupied slot belongs to one exact wl_client. */
++typedef struct
++{
++  MetaWaylandSeat *seat;
++  MetaWaylandSurface *surface;
++  struct wl_client *client;
++  gulong destroy_handler;
++  gboolean routed;
++} MetaWaylandWindowGrant;
++
++MetaWaylandWindowGrant *meta_wayland_window_grant_for_client (MetaWaylandCompositor *compositor,
++                                                              struct wl_client      *client);
++void meta_wayland_window_grants_finalize (MetaWaylandCompositor *compositor);
++
+ struct _MetaWaylandCompositor
+ {
+   GObject parent;
+@@ -100,6 +115,7 @@ struct _MetaWaylandCompositor
+ #endif
+ 
+   MetaWaylandSeat *seat;
++  MetaWaylandWindowGrant window_grants[2];
+   MetaWaylandTabletManager *tablet_manager;
+   MetaWaylandActivation *activation;
+   MetaWaylandXdgForeign *foreign;
+diff --git a/src/wayland/meta-wayland-seat.c b/src/wayland/meta-wayland-seat.c
+index 64ef926a9..2ecc3c7dd 100644
+--- a/src/wayland/meta-wayland-seat.c
++++ b/src/wayland/meta-wayland-seat.c
+@@ -25,6 +25,7 @@
+ #include "wayland/meta-wayland-private.h"
+ #include "wayland/meta-wayland-tablet-seat.h"
+ #include "wayland/meta-wayland-versions.h"
++#include "trial-seat.inc"
+ 
+ static gboolean meta_wayland_seat_handle_event_internal (MetaWaylandSeat    *seat,
+                                                          const ClutterEvent *event);
+@@ -44,7 +45,7 @@ seat_get_pointer (struct wl_client *client,
+                   uint32_t id)
+ {
+   MetaWaylandSeat *seat = wl_resource_get_user_data (resource);
+-  MetaWaylandPointer *pointer = seat->pointer;
++  MetaWaylandPointer *pointer = device_seat_for_client (seat, client)->pointer;
+ 
+   meta_wayland_pointer_create_new_resource (pointer, client, resource, id);
+ }
+@@ -55,7 +56,7 @@ seat_get_keyboard (struct wl_client *client,
+                    uint32_t id)
+ {
+   MetaWaylandSeat *seat = wl_resource_get_user_data (resource);
+-  MetaWaylandKeyboard *keyboard = seat->keyboard;
++  MetaWaylandKeyboard *keyboard = device_seat_for_client (seat, client)->keyboard;
+ 
+   meta_wayland_keyboard_create_new_resource (keyboard, client, resource, id);
+ }
+@@ -181,6 +182,12 @@ meta_wayland_seat_update_capabilities (MetaWaylandSeat *seat,
+   uint32_t capabilities;
+ 
+   capabilities = lookup_device_capabilities (clutter_seat);
++  /* Headless desktops have no hardware until a test driver connects. */
++  if (private_trial_enabled () ||
++      (window_control_enabled () &&
++       meta_backend_is_headless (meta_context_get_backend (
++         meta_wayland_compositor_get_context (seat->compositor)))))
++    capabilities |= WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD;
+   meta_wayland_seat_set_capabilities (seat, capabilities);
+ }
+ 
+@@ -275,7 +282,8 @@ static const MetaWaylandEventInterface default_event_interface = {
+ 
+ static MetaWaylandSeat *
+ meta_wayland_seat_new (MetaWaylandCompositor *compositor,
+-                       struct wl_display     *display)
++                       struct wl_display     *display,
++                       gboolean               trial)
+ {
+   MetaWaylandSeat *seat;
+   MetaContext *context =
+@@ -305,13 +313,21 @@ meta_wayland_seat_new (MetaWaylandCompositor *compositor,
+   meta_wayland_data_device_init (&seat->data_device, seat);
+   meta_wayland_data_device_primary_init (&seat->primary_data_device, seat);
+ 
+-  meta_wayland_seat_update_capabilities (seat, seat->clutter_seat);
+-  g_signal_connect (seat->clutter_seat, "device-added",
++  if (trial)
++    {
++      meta_wayland_seat_set_capabilities (seat, WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
++    }
++  else
++    {
++      meta_wayland_seat_update_capabilities (seat, seat->clutter_seat);
++      g_signal_connect (seat->clutter_seat, "device-added",
+                     G_CALLBACK (meta_wayland_seat_devices_updated), seat);
+   g_signal_connect (seat->clutter_seat, "device-removed",
+                     G_CALLBACK (meta_wayland_seat_devices_updated), seat);
++    }
+ 
+-  wl_global_create (display, &wl_seat_interface, META_WL_SEAT_VERSION, seat, bind_seat);
++  if (!trial)
++    wl_global_create (display, &wl_seat_interface, META_WL_SEAT_VERSION, seat, bind_seat);
+ 
+   seat->tablet_seat =
+     meta_wayland_tablet_manager_ensure_seat (compositor->tablet_manager, seat);
+@@ -329,7 +345,11 @@ void
+ meta_wayland_seat_init (MetaWaylandCompositor *compositor)
+ {
+   compositor->seat = meta_wayland_seat_new (compositor,
+-                                            compositor->wayland_display);
++                                            compositor->wayland_display, FALSE);
++  if (window_control_enabled ())
++    for (guint i = 0; i < G_N_ELEMENTS (compositor->window_grants); i++)
++      compositor->window_grants[i].seat =
++        meta_wayland_seat_new (compositor, compositor->wayland_display, TRUE);
+ }
+ 
+ void
+diff --git a/src/wayland/meta-wayland.c b/src/wayland/meta-wayland.c
+index b2df0737b..f7ec945bc 100644
+--- a/src/wayland/meta-wayland.c
++++ b/src/wayland/meta-wayland.c
+@@ -797,6 +797,7 @@ meta_wayland_compositor_finalize (GObject *object)
+ 
+   g_clear_object (&compositor->dma_buf_manager);
+ 
++  meta_wayland_window_grants_finalize (compositor);
+   g_clear_pointer (&compositor->seat, meta_wayland_seat_free);
+   meta_wayland_tablet_manager_finalize (compositor);
+ 
+diff --git a/src/wayland/trial-seat.inc b/src/wayland/trial-seat.inc
+new file mode 100644
+index 000000000..5ba99fa46
+--- /dev/null
++++ b/src/wayland/trial-seat.inc
+@@ -0,0 +1,122 @@
++/* Disposable compositor experiment. Called only by its in-process shell picker. */
++#include "core/window-private.h"
++#include "compositor/meta-surface-actor.h"
++#include "meta/meta-window-actor.h"
++#include <linux/input-event-codes.h>
++
++META_EXPORT gboolean meta_trial_begin (MetaWindow *window);
++META_EXPORT gboolean meta_trial_active (MetaWindow *window);
++
++MetaWaylandWindowGrant *
++meta_wayland_window_grant_for_client (MetaWaylandCompositor *compositor,
++                                      struct wl_client      *client)
++{
++  if (client)
++    for (guint i = 0; i < G_N_ELEMENTS (compositor->window_grants); i++)
++      if (compositor->window_grants[i].client == client)
++        return &compositor->window_grants[i];
++  return NULL;
++}
++
++static MetaWaylandWindowGrant *
++grant_for_surface (MetaWaylandSurface *surface)
++{
++  if (!surface || !surface->resource)
++    return NULL;
++  MetaWaylandWindowGrant *grant = meta_wayland_window_grant_for_client (
++    meta_wayland_surface_get_compositor (surface), wl_resource_get_client (surface->resource));
++  return grant && grant->surface == surface ? grant : NULL;
++}
++
++static void
++release_trial (MetaWaylandWindowGrant *grant)
++{
++  if (!grant->surface)
++    return;
++
++  if (grant->routed)
++    {
++      MetaWaylandSeat *trial = grant->seat;
++      MetaWaylandSeat *physical = trial->compositor->seat;
++      meta_wayland_keyboard_set_focus (trial->keyboard, NULL);
++      meta_wayland_keyboard_route_client (trial->keyboard, physical->keyboard, grant->client);
++      meta_wayland_pointer_route_client (trial->pointer, physical->pointer, grant->client);
++    }
++  g_clear_signal_handler (&grant->destroy_handler, grant->surface);
++  grant->client = NULL;
++  grant->surface = NULL;
++  grant->routed = FALSE;
++}
++
++void
++meta_wayland_window_grants_finalize (MetaWaylandCompositor *compositor)
++{
++  for (guint i = 0; i < G_N_ELEMENTS (compositor->window_grants); i++)
++    {
++      MetaWaylandWindowGrant *grant = &compositor->window_grants[i];
++      release_trial (grant);
++      g_clear_pointer (&grant->seat, meta_wayland_seat_free);
++    }
++}
++
++static void
++trial_target_destroyed (MetaWaylandSurface *surface, MetaWaylandWindowGrant *grant)
++{
++  release_trial (grant);
++}
++
++static gboolean
++private_trial_enabled (void)
++{
++  return g_strcmp0 (g_getenv ("NATIVE_WINDOW_CONTROL_TRIAL"), "1") == 0 &&
++         g_strcmp0 (g_getenv ("WAYLAND_DISPLAY"), "wayland-desktop-control") == 0;
++}
++
++static gboolean
++window_control_enabled (void)
++{
++  return g_strcmp0 (g_getenv ("NATIVE_WINDOW_CONTROL"), "1") == 0 ||
++         private_trial_enabled ();
++}
++
++gboolean
++meta_trial_begin (MetaWindow *window)
++{
++  MetaWaylandSurface *surface = meta_window_get_wayland_surface (window);
++  if (!surface || !surface->resource || meta_window_get_window_type (window) != META_WINDOW_NORMAL)
++    return FALSE;
++  MetaWaylandCompositor *compositor = meta_wayland_surface_get_compositor (surface);
++  struct wl_client *client = wl_resource_get_client (surface->resource);
++  if (meta_wayland_window_grant_for_client (compositor, client))
++    return FALSE;
++  for (guint i = 0; i < G_N_ELEMENTS (compositor->window_grants); i++)
++    {
++      MetaWaylandWindowGrant *grant = &compositor->window_grants[i];
++      if (!grant->seat || grant->surface)
++        continue;
++      grant->surface = surface;
++      grant->client = client;
++      grant->destroy_handler =
++        g_signal_connect (surface, "destroy", G_CALLBACK (trial_target_destroyed), grant);
++      return TRUE;
++    }
++  return FALSE;
++}
++
++gboolean
++meta_trial_active (MetaWindow *window)
++{
++  MetaWaylandSurface *surface = meta_window_get_wayland_surface (window);
++  return grant_for_surface (surface) != NULL;
++}
++
++static MetaWaylandSeat *
++device_seat_for_client (MetaWaylandSeat *seat, struct wl_client *client)
++{
++  MetaWaylandCompositor *compositor = seat->compositor;
++  MetaWaylandWindowGrant *grant = meta_wayland_window_grant_for_client (compositor, client);
++  if (grant && grant->routed)
++    return grant->seat;
++  return seat;
++}
++

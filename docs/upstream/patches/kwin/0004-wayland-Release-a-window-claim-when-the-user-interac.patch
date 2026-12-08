@@ -1,0 +1,74 @@
+From 98666cde49e3c16dbf0e11fe9dc1c2c7200f570b Mon Sep 17 00:00:00 2001
+From: Moses Mrima <49630607+mosesmrima@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 12:00:00 +0000
+Subject: [PATCH 4/6] wayland: Release a window claim when the user interacts
+ with its client
+
+The human always wins. Before the physical seat gives pointer focus,
+keyboard focus or a touch point to a surface whose client is
+claimed, release that claim. The human event is then delivered
+through the normal path exactly once, and a new claim needs a fresh
+user selection.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/wayland/seat.cpp | 12 ++++++++++++
+ src/wayland/seat_p.h |  1 +
+ 2 files changed, 13 insertions(+)
+
+diff --git a/src/wayland/seat.cpp b/src/wayland/seat.cpp
+index 95df1a0a39..08edaeb89d 100644
+--- a/src/wayland/seat.cpp
++++ b/src/wayland/seat.cpp
+@@ -189,6 +189,15 @@ SeatInterface *SeatInterfacePrivate::endpointFor(ClientConnection *client) const
+     return binding && binding->d->windowInputClaimed ? nullptr : (binding ? binding : q);
+ }
+ 
++void SeatInterfacePrivate::takeOver(SurfaceInterface *surface)
++{
++    if (surface) {
++        if (auto *view = bindings.value(surface->client()); view && view->d->windowInputClaimed) {
++            view->releaseWindowInput();
++        }
++    }
++}
++
+ SeatInterface *SeatInterface::claimWindowInput(SurfaceInterface *surface)
+ {
+     if (d->physical || !surface || !surface->isMapped() || isDrag() || isTouchSequence()) {
+@@ -701,6 +710,7 @@ void SeatInterface::notifyPointerEnter(SurfaceInterface *surface, const QPointF
+     if (d->physical && surface && surface != d->claimedSurface) {
+         return;
+     }
++    d->takeOver(surface);
+     if (!d->pointer) {
+         return;
+     }
+@@ -1055,6 +1065,7 @@ void SeatInterface::setFocusedKeyboardSurface(SurfaceInterface *surface, const Q
+     if (d->physical && surface && surface != d->claimedSurface) {
+         return;
+     }
++    d->takeOver(surface);
+     if (!d->keyboard) {
+         return;
+     }
+@@ -1191,6 +1202,7 @@ void TouchPoint::setSurfacePosition(const QPointF &surfacePosition)
+ 
+ TouchPoint *SeatInterface::notifyTouchDown(SurfaceInterface *surface, const QPointF &surfacePosition, qint32 id, const QPointF &globalPosition)
+ {
++    d->takeOver(surface);
+     Q_ASSERT(!d->globalTouch.ids.contains(id));
+     if (!d->touch || !surface) {
+         return {};
+diff --git a/src/wayland/seat_p.h b/src/wayland/seat_p.h
+index dc4615d534..d441ab1aa8 100644
+--- a/src/wayland/seat_p.h
++++ b/src/wayland/seat_p.h
+@@ -42,6 +42,7 @@ public:
+     // Returns the protocol endpoint which may receive events from this context.
+     SeatInterface *endpointFor(ClientConnection *client) const;
+     SeatInterface *currentInputContext() const;
++    void takeOver(SurfaceInterface *surface);
+     bool routeBindings = false;
+     SeatInterface *physical = nullptr;
+     ClientConnection *bindingClient = nullptr;

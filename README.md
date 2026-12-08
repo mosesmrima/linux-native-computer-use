@@ -73,6 +73,7 @@ Every command has `--help`.
 - [npm kit guide](integrations/npm/README.md) · [Compositor login setup](docs/compositor-login.md) · [Compositor trial report](docs/compositor-trial.md)
 - [Release qualification](docs/release-qualification.md) · [Verification results](docs/verification.md) · [Platform parity](docs/platform-parity.md) · [Comparison with Vercel agent-desktop](docs/comparison.md)
 - [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Publishing](docs/publishing.md)
+- [Upstream proposals for stock GNOME and KDE](docs/upstream/README.md): portal design, draft merge requests and our compositor changes as reviewable patch series
 
 ## How it compares
 

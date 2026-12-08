@@ -1,0 +1,32 @@
+plugins: Add an experimental window-control plugin
+
+Adds the compositor side that uses the per-connection seat endpoints:
+
+ - a picker opened by a session-bus caller, listing normal native
+   xdg_toplevel windows with thumbnails for duplicate titles and a
+   default Cancel button; the caller's PID is shown;
+ - a visible "Stop window control" button, plus revocation on window
+   close, unmap or surface change, screen lock, caller disconnect and
+   user interaction with the controlled client;
+ - Capture (root shm buffer, or the root DMA-BUF surface item rendered
+   into a private OpenGL framebuffer; untransformed, unscaled roots
+   without subsurfaces, up to 4 megapixels), Click, Drag, Scroll, Key
+   (fixed allow-list of editing chords), Type and UnicodeType, all
+   gated on a single-use frame token whose pixels must still match;
+ - a gtk_shell1 v7 implementation (KWin has none) so a GTK window can
+   bind its D-Bus action group and AT-SPI root to the selected surface,
+   checked against the Wayland peer's process on each bus.
+
+The plugin is disabled by default, only builds with
+KWIN_BUILD_WINDOW_CONTROL=ON, and additionally refuses to load unless
+the compositor was started with NATIVE_WINDOW_CONTROL=1.
+
+This commit is a verbatim import of the out-of-tree plugin used for the
+experimental Debian builds, posted for design review. Known cleanups
+before it could merge: drop the ALLOW_LEGACY_KWIN_SEAT and private-trial
+code paths, drop the exported releaseWindowInputView() helper, replace
+the org.example D-Bus name, add SPDX headers to control.cpp, move the
+consent UI to the portal frontend, and port to current master. The
+in-tree CMake glue has not been compiled.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

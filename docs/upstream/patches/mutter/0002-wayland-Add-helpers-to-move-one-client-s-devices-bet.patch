@@ -1,0 +1,116 @@
+From 25e78cca2328259287970644b4d807ea3c30f901 Mon Sep 17 00:00:00 2001
+From: Moses Mrima <49630607+mosesmrima@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 12:00:00 +0000
+Subject: [PATCH 2/7] wayland: Add helpers to move one client's devices between
+ seats
+
+meta_wayland_keyboard_route_client() and meta_wayland_pointer_route_client()
+move the existing wl_keyboard and wl_pointer (plus relative-pointer and
+gesture) resources of a single wl_client from one MetaWaylandSeat to
+another, keeping their protocol object IDs. The keyboard receives the
+keymap and repeat info of its new seat.
+
+The pointer helper refuses to move a client that currently holds the
+source pointer focus, so no button or implicit-grab state is carried
+across. Callers are added in a following commit.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/wayland/meta-wayland-keyboard.c | 24 ++++++++++++++++++++++++
+ src/wayland/meta-wayland-keyboard.h |  4 ++++
+ src/wayland/meta-wayland-pointer.c  | 28 ++++++++++++++++++++++++++++
+ src/wayland/meta-wayland-pointer.h  |  4 ++++
+ 4 files changed, 60 insertions(+)
+
+diff --git a/src/wayland/meta-wayland-keyboard.c b/src/wayland/meta-wayland-keyboard.c
+index a48cdef15..dda668bec 100644
+--- a/src/wayland/meta-wayland-keyboard.c
++++ b/src/wayland/meta-wayland-keyboard.c
+@@ -951,3 +951,27 @@ meta_wayland_keyboard_class_init (MetaWaylandKeyboardClass *klass)
+ 
+   object_class->finalize = meta_wayland_keyboard_finalize;
+ }
++
++
++/* Only idle resources can change logical seat. The grant supplies no state
++ * from the human's pressed-key array or physical focus. */
++gboolean
++meta_wayland_keyboard_route_client (MetaWaylandKeyboard *from,
++                                    MetaWaylandKeyboard *to,
++                                    struct wl_client *client)
++{
++  struct wl_resource *resource, *next;
++  gboolean moved = FALSE;
++  wl_resource_for_each_safe (resource, next, &from->resource_list)
++    {
++      if (wl_resource_get_client (resource) != client)
++        continue;
++      wl_list_remove (wl_resource_get_link (resource));
++      wl_list_insert (&to->resource_list, wl_resource_get_link (resource));
++      wl_resource_set_user_data (resource, to);
++      send_keymap (to, resource);
++      notify_key_repeat_for_resource (to, resource);
++      moved = TRUE;
++    }
++  return moved;
++}
+diff --git a/src/wayland/meta-wayland-keyboard.h b/src/wayland/meta-wayland-keyboard.h
+index 71efe7248..02f609788 100644
+--- a/src/wayland/meta-wayland-keyboard.h
++++ b/src/wayland/meta-wayland-keyboard.h
+@@ -81,3 +81,7 @@ gboolean meta_wayland_keyboard_can_grab_surface (MetaWaylandKeyboard *keyboard,
+                                                  uint32_t             serial);
+ gboolean meta_wayland_keyboard_can_popup (MetaWaylandKeyboard *keyboard,
+                                           uint32_t             serial);
++
++gboolean meta_wayland_keyboard_route_client (MetaWaylandKeyboard *from,
++                                              MetaWaylandKeyboard *to,
++                                              struct wl_client *client);
+diff --git a/src/wayland/meta-wayland-pointer.c b/src/wayland/meta-wayland-pointer.c
+index aacd3a7cf..dda45117d 100644
+--- a/src/wayland/meta-wayland-pointer.c
++++ b/src/wayland/meta-wayland-pointer.c
+@@ -1600,3 +1600,31 @@ meta_wayland_pointer_check_focus_serial (MetaWaylandPointer *pointer,
+ 
+   return TRUE;
+ }
++
++
++gboolean
++meta_wayland_pointer_route_client (MetaWaylandPointer *from,
++                                   MetaWaylandPointer *to,
++                                   struct wl_client *client)
++{
++  MetaWaylandPointerClient *devices;
++  struct wl_resource *resource;
++
++  devices = meta_wayland_pointer_get_pointer_client (from, client);
++  if (!devices || from->focus_client == devices ||
++      g_hash_table_contains (to->pointer_clients, client))
++    return FALSE;
++
++  struct wl_list *groups[] = {
++    &devices->pointer_resources, &devices->relative_pointer_resources,
++    &devices->swipe_gesture_resources, &devices->pinch_gesture_resources,
++    &devices->hold_gesture_resources,
++  };
++  for (size_t i = 0; i < G_N_ELEMENTS (groups); i++)
++    wl_resource_for_each (resource, groups[i])
++      wl_resource_set_user_data (resource, to);
++  g_hash_table_steal (from->pointer_clients, client);
++  g_hash_table_insert (to->pointer_clients, client, devices);
++  return TRUE;
++}
++
+diff --git a/src/wayland/meta-wayland-pointer.h b/src/wayland/meta-wayland-pointer.h
+index 72b7d9c5e..ebf2f41a3 100644
+--- a/src/wayland/meta-wayland-pointer.h
++++ b/src/wayland/meta-wayland-pointer.h
+@@ -109,3 +109,7 @@ void meta_wayland_pointer_set_cursor_shape (MetaWaylandPointer *pointer,
+ gboolean meta_wayland_pointer_check_focus_serial (MetaWaylandPointer *pointer,
+                                                   struct wl_client   *client,
+                                                   uint32_t            serial);
++
++gboolean meta_wayland_pointer_route_client (MetaWaylandPointer *from,
++                                             MetaWaylandPointer *to,
++                                             struct wl_client *client);
