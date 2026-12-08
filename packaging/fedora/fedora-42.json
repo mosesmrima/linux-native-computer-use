@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "distro": "fedora",
+  "release": "42",
+  "dist": ".fc42",
+  "version": "0.1",
+  "rpm_release": "0.experimental2",
+  "srpm_base": "https://archives.fedoraproject.org/pub/archive/fedora/linux/updates/42/Everything/source/tree/Packages",
+  "desktops": {
+    "gnome": {
+      "component": "mutter",
+      "srpm": "mutter-48.8-1.fc42.src.rpm",
+      "sha256": "08899ac63f1bee47bdc51437f0637400149e981ecd2b49881e10929135dc3862",
+      "patches": ["native/mutter-window-control/mutter-48.7.patch"],
+      "requires": {"gnome-shell": "48.8-1.fc42", "mutter": "48.8-1.fc42"},
+      "license": "GPL-2.0-or-later"
+    },
+    "kde": {
+      "component": "kwin",
+      "srpm": "kwin-6.6.4-2.fc42.src.rpm",
+      "sha256": "0c518c154a04eb923946bd1589e2507e0ead10b0dd2aec5bd9be6f6bd46f4711",
+      "patches": ["native/kwin-window-control-6.6.4/kwin-6.6.4.patch"],
+      "plugin_patch": "native/kwin-window-control-6.6.4/plugin-6.6.4.patch",
+      "requires": {"kwin": "6.6.4-2.fc42", "kwin-libs": "6.6.4-2.fc42"},
+      "license": "GPL-2.0-or-later AND (LGPL-2.1-only OR LGPL-3.0-only)"
+    }
+  },
+  "gtk_check": {
+    "srpm": "gtk4-4.18.6-1.fc42.src.rpm",
+    "sha256": "72ea417d42f0eea777468111f4d3a1f0459db517211cadcd877d51d537c05a4d",
+    "patches": ["native/gtk-window-identity/gtk-4.18.6.patch"]
+  }
+}

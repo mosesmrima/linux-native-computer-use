@@ -1,0 +1,120 @@
+name: Compositor builds (Fedora 42)
+# Rebuilds Fedora's pinned mutter/kwin SRPMs with our patches and packages the private-libdir RPMs.
+# Outputs are workflow artifacts only: the integrator publishes them as compositor-v<N> release
+# assets and merges the manifest fragments into integrations/release/compositor-manifest.json.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - packaging/fedora/**
+      - native/mutter-window-control/**
+      - native/kwin-window-control/**
+      - native/kwin-window-control-6.6.4/**
+      - native/gtk-window-identity/**
+      - integrations/window-control-session
+      - .github/workflows/compositor-fedora.yml
+  push:
+    branches: [main, "feat/**"]
+    paths:
+      - packaging/fedora/**
+      - native/mutter-window-control/**
+      - native/kwin-window-control/**
+      - native/kwin-window-control-6.6.4/**
+      - native/gtk-window-identity/**
+      - integrations/window-control-session
+      - .github/workflows/compositor-fedora.yml
+
+permissions:
+  contents: read
+concurrency:
+  group: compositor-fedora-${{ github.ref }}
+  cancel-in-progress: true
+
+# Containers use the fedora:42 multi-arch index pinned by digest.
+jobs:
+  patch-check:
+    # Fast gate: every pinned patch applies with zero fuzz on top of Fedora's own %prep.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: fedora:42@sha256:99e203b80b1c3d8f7e161ec10a68fd02b081ef83a3963553e513c82846b97814
+    steps:
+      - name: Use the archived Fedora 42 repositories
+        run: |
+          set -euo pipefail
+          # Fedora 42 is end of life; its frozen repositories live on the archive over HTTPS.
+          rm -f /etc/yum.repos.d/*.repo
+          cat > /etc/yum.repos.d/fedora-42-archive.repo <<'EOF'
+          [fedora-archive]
+          name=Fedora 42 (archive)
+          baseurl=https://archives.fedoraproject.org/pub/archive/fedora/linux/releases/42/Everything/$basearch/os/
+          gpgcheck=1
+          gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-42-$basearch
+          [updates-archive]
+          name=Fedora 42 updates (archive)
+          baseurl=https://archives.fedoraproject.org/pub/archive/fedora/linux/updates/42/Everything/$basearch/
+          gpgcheck=1
+          gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-42-$basearch
+          EOF
+          sed -i 's/^ *//' /etc/yum.repos.d/fedora-42-archive.repo
+          dnf -y install --setopt=install_weak_deps=False git rpm-build patch python3 dnf5-plugins
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Apply patches to Fedora sources
+        run: packaging/fedora/build-compositor check-patches --work /var/tmp/nwc-check
+
+  build:
+    needs: patch-check
+    strategy:
+      fail-fast: false
+      matrix:
+        desktop: [gnome, kde]
+        arch: [x86_64, aarch64]
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    container:
+      image: fedora:42@sha256:99e203b80b1c3d8f7e161ec10a68fd02b081ef83a3963553e513c82846b97814
+    steps:
+      - name: Use the archived Fedora 42 repositories
+        run: |
+          set -euo pipefail
+          rm -f /etc/yum.repos.d/*.repo
+          cat > /etc/yum.repos.d/fedora-42-archive.repo <<'EOF'
+          [fedora-archive]
+          name=Fedora 42 (archive)
+          baseurl=https://archives.fedoraproject.org/pub/archive/fedora/linux/releases/42/Everything/$basearch/os/
+          gpgcheck=1
+          gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-42-$basearch
+          [updates-archive]
+          name=Fedora 42 updates (archive)
+          baseurl=https://archives.fedoraproject.org/pub/archive/fedora/linux/updates/42/Everything/$basearch/
+          gpgcheck=1
+          gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-42-$basearch
+          EOF
+          sed -i 's/^ *//' /etc/yum.repos.d/fedora-42-archive.repo
+          test "$(rpm --eval '%{_arch}')" = "${{ matrix.arch }}"
+          dnf -y install --setopt=install_weak_deps=False git rpm-build patch python3 dnf5-plugins \
+            cmake gcc-c++ /usr/bin/gi-compile-repository
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build ${{ matrix.desktop }} on ${{ matrix.arch }}
+        run: packaging/fedora/build-compositor "${{ matrix.desktop }}" --output dist/fedora --work /var/tmp/nwc-build
+      - name: Inspect the package
+        run: |
+          set -euo pipefail
+          rpm -qp --info --requires --provides dist/fedora/*.rpm --nosignature | grep -v '^$' || true
+          rpm -qlp --nosignature dist/fedora/native-window-control-*.rpm
+          sha256sum dist/fedora/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compositor-fedora-42-${{ matrix.desktop }}-${{ matrix.arch }}
+          path: dist/fedora/
+          if-no-files-found: error
+          retention-days: 30

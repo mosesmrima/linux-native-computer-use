@@ -1,0 +1,218 @@
+--- a/capture.cpp
++++ b/capture.cpp
+@@ -9,7 +9,7 @@
+ #include <effect/effecthandler.h>
+ #include <opengl/glframebuffer.h>
+ #include <opengl/gltexture.h>
+-#include <opengl/openglcontext.h>
++#include <opengl/eglcontext.h>
+ #include <scene/itemrenderer.h>
+ #include <scene/surfaceitem_wayland.h>
+ #include <scene/workspacescene.h>
+@@ -36,7 +36,7 @@
+     }
+     auto *scene = Compositor::self()->scene();
+     auto *context = effects->openglContext();
+-    auto *previous = OpenGlContext::currentContext();
++    auto *previous = EglContext::currentContext();
+     if (!scene || !scene->renderer() || !context || !context->hasVersion(Version(3, 0)) ||
+         (previous && previous != context) || !effects->makeOpenGLContextCurrent()) {
+         return {};
+@@ -84,19 +84,20 @@
+     RenderTarget target(&framebuffer);
+     // The scene renderer applies the root item's own position. Its ancestors
+     // are excluded because desktop contents outside this surface are private.
+-    RenderViewport viewport(QRectF(item->position(), item->destinationSize()), 1., target);
++    RenderViewport viewport(QRectF(item->position(), item->destinationSize()), 1., target, QPoint());
+     auto *renderer = scene->renderer();
+     renderer->beginFrame(target, viewport);
+     GLfloat clearColor[4];
+     glGetFloatv(GL_COLOR_CLEAR_VALUE, clearColor);
+     glClearColor(0, 0, 0, 0);
+     glClear(GL_COLOR_BUFFER_BIT);
+-    renderer->renderItem(target, viewport, item, Scene::PAINT_WINDOW_TRANSFORMED, infiniteRegion(), WindowPaintData{});
++    renderer->renderItem(target, viewport, item, Scene::PAINT_WINDOW_TRANSFORMED, Region::infinite(), WindowPaintData{}, {}, {});
+     glClearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
+     context->glReadnPixels(0, 0, pixels.width(), pixels.height(), GL_RGBA, GL_UNSIGNED_BYTE, pixels.sizeInBytes(), pixels.bits());
+-    const auto *pixmap = item->pixmap();
+-    const bool success = glGetError() == GL_NO_ERROR && pixmap && !pixmap->isDiscarded() &&
+-        pixmap->buffer() == surface->buffer() && pixmap->texture()->isValid();
++    // KWin 6.6 keeps the imported buffer and texture on the surface item.
++    const auto *texture = item->texture();
++    const bool success = glGetError() == GL_NO_ERROR && texture && texture->isValid() &&
++        item->buffer() == surface->buffer();
+     renderer->endFrame();
+     return success ? pixels : QImage();
+ }
+@@ -111,7 +112,7 @@
+     if (!buffer || buffer->size() != surface->size() ||
+         buffer->size().width() <= 0 || buffer->size().height() <= 0 ||
+         qint64(buffer->size().width()) * buffer->size().height() > 4194304 ||
+-        surface->bufferSourceBox() != QRectF(QPointF(), buffer->size()) ||
++        surface->bufferSourceBox() != RectF(QPointF(), QSizeF(buffer->size())) ||
+         surface->bufferTransform() != OutputTransform::Normal) {
+         return {};
+     }
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -6,7 +6,7 @@
+ find_package(ECM 6 REQUIRED NO_MODULE)
+ list(APPEND CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
+ include(KDEInstallDirs6)
+-find_package(KWin 6.3.6 EXACT REQUIRED)
++find_package(KWin 6.6.4 EXACT REQUIRED)
+ find_package(Qt6 REQUIRED COMPONENTS Widgets DBus)
+ find_package(PkgConfig REQUIRED)
+ pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-server xkbcommon epoxy)
+@@ -26,6 +26,4 @@
+ target_link_options(windowcontroltrial PRIVATE -Wl,-z,nodelete)
+ target_link_libraries(windowcontroltrial PRIVATE KWin::kwin Qt6::Widgets Qt6::DBus PkgConfig::WAYLAND)
+ install(TARGETS windowcontroltrial LIBRARY DESTINATION "${KDE_INSTALL_PLUGINDIR}/kwin/plugins")
+-add_library(windowseatprobe MODULE ../../tests/compositor-seat/probe.cpp)
+-target_link_libraries(windowseatprobe PRIVATE KWin::kwin Qt6::Core)
+-set_target_properties(windowcontroltrial windowseatprobe PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/kwin/plugins")
++set_target_properties(windowcontroltrial PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/kwin/plugins")
+--- a/control.cpp
++++ b/control.cpp
+@@ -1,14 +1,14 @@
+-// Native trial for KWin 6.3.6's virtual test desktop. The grant is selected in KWin.
++// Native trial for KWin 6.6.4 (Fedora 42 port). The grant is selected in KWin.
+ #include <plugin.h>
+ #include <wayland_server.h>
+ #include <workspace.h>
+ #include <window.h>
+ #include <main.h>
+-#include <screenlockerwatcher.h>
+ #include <wayland/seat.h>
+ #if !defined(KWIN_HAS_WINDOW_INPUT_ROUTING) && !defined(ALLOW_LEGACY_KWIN_SEAT)
+-#error "Window control requires patched KWin 6.3.6 headers. For the stock-seat regression only, configure -DALLOW_LEGACY_KWIN_SEAT=ON."
++#error "Window control requires patched KWin 6.6.4 headers. For the stock-seat regression only, configure -DALLOW_LEGACY_KWIN_SEAT=ON."
+ #endif
++#include <wayland/display.h>
+ #include <wayland/keyboard.h>
+ #include <wayland/surface.h>
+ #include <wayland/xdgshell.h>
+@@ -41,7 +41,10 @@
+ #include <QMessageBox>
+ #include <QPushButton>
+ #include <QPointer>
++#include <QRegion>
++#include <QTimer>
+ #include <QUuid>
++#include <QtMath>
+ #include <linux/input-event-codes.h>
+ #include <xkbcommon/xkbcommon.h>
+ 
+@@ -49,6 +52,8 @@
+ namespace KWin { KWIN_EXPORT void releaseWindowInputView(SeatInterface *view); }
+ #endif
+ using namespace KWin;
++// KWin 6.6 requires an explicit serial for each key event.
++static quint32 nextSerial() { return waylandServer()->display()->nextSerial(); }
+ class Grant final : public QObject {
+     Q_OBJECT
+     std::function<bool(ClientConnection *)> available;
+@@ -150,7 +155,7 @@
+     }
+     bool allowed() {
+         return !owner.isEmpty() && target && selectedSurface &&
+-               !kwinApp()->screenLockerWatcher()->isLocked() && !target->isDeleted() &&
++               !waylandServer()->isScreenLocked() && !target->isDeleted() &&
+                target->surface() == selectedSurface && selectedSurface->isMapped() &&
+                !target->findModal() && std::none_of(target->transients().cbegin(), target->transients().cend(),
+                    [](Window *child) { return !child->isDeleted() && child->isShown(); });
+@@ -209,7 +214,8 @@
+         connect(&watcher, &QDBusServiceWatcher::serviceUnregistered, this, [this](const QString &service) {
+             if (service == owner) stop();
+         });
+-        connect(kwinApp()->screenLockerWatcher(),&ScreenLockerWatcher::aboutToLock,this,[this](){stop();});
++        // KWin 6.6 reports AcquiringLock and Locked through lockStateChanged.
++        connect(waylandServer(),&WaylandServer::lockStateChanged,this,[this](){ if (waylandServer()->isScreenLocked()) stop(); });
+     }
+     bool pending() const { return picker && !target; }
+     ClientConnection *client() const { return selectedSurface ? selectedSurface->client() : nullptr; }
+@@ -276,7 +282,7 @@
+             QPointer<Window> w(win);
+             connect(btn,&QPushButton::clicked,this,[this,w,request](){
+                 if (request != generation || !w || w->isDeleted() || !w->surface() || !w->surface()->isMapped() ||
+-                    !available(w->surface()->client()) || kwinApp()->screenLockerWatcher()->isLocked()) return;
++                    !available(w->surface()->client()) || waylandServer()->isScreenLocked()) return;
+                 target=w; selectedSurface=w->surface();
+                 targetConnections.append(connect(selectedSurface, &SurfaceInterface::unmapped, this, [this] { stop(); }));
+                 QTimer::singleShot(0, this, [this,request] { if (generation == request) Q_EMIT approved(); });
+@@ -311,7 +317,7 @@
+         QByteArray png; QBuffer sink(&png); sink.open(QIODevice::WriteOnly);
+         if (!last.save(&sink,"PNG")) return {};
+         token=QUuid::createUuid().toString(QUuid::WithoutBraces);
+-        const auto client = target->clientGeometry().translated(-target->bufferGeometry().topLeft());
++        const QRectF client = QRectF(target->clientGeometry()).translated(-QRectF(target->bufferGeometry()).topLeft());
+         QVariantMap frame{{"frame",token},{"width",last.width()},{"height",last.height()},{"png",png}};
+         if (QRectF(client.toRect()) == client) {
+             frame.insert("client", QVariantList{int(client.x()), int(client.y()), int(client.width()), int(client.height())});
+@@ -329,7 +335,7 @@
+             // Reject shaped windows with any input hole in the drag rectangle.
+             // The capture already requires an unscaled root with no children.
+             const QRegion bounds(QRect(start, *dragEnd).normalized());
+-            if (!bounds.subtracted(selectedSurface->input()).isEmpty()) return false;
++            if (!bounds.subtracted(static_cast<QRegion>(selectedSurface->input())).isEmpty()) return false;
+         }
+         auto *seat = inputSeat();
+         const QPointF position(x, y);
+@@ -402,13 +408,13 @@
+         if (key->modifier) {
+             const auto mask = key->modifier == KEY_LEFTCTRL ? controlMask : shiftMask;
+             if (!mask) return false;
+-            seat->notifyKeyboardKey(key->modifier,KeyboardKeyState::Pressed);
++            seat->notifyKeyboardKey(key->modifier,KeyboardKeyState::Pressed, nextSerial());
+             seat->notifyKeyboardModifiers(mask,0,0,0);
+         }
+-        seat->notifyKeyboardKey(key->key,KeyboardKeyState::Pressed);
+-        seat->notifyKeyboardKey(key->key,KeyboardKeyState::Released);
++        seat->notifyKeyboardKey(key->key,KeyboardKeyState::Pressed, nextSerial());
++        seat->notifyKeyboardKey(key->key,KeyboardKeyState::Released, nextSerial());
+         if (key->modifier) {
+-            seat->notifyKeyboardKey(key->modifier,KeyboardKeyState::Released);
++            seat->notifyKeyboardKey(key->modifier,KeyboardKeyState::Released, nextSerial());
+             seat->notifyKeyboardModifiers(0,0,0,0);
+         }
+         return true;
+@@ -423,8 +429,8 @@
+         for (const auto &chunk : *chunks) {
+             seat->keyboard()->setKeymap(chunk.map);
+             for (quint32 key : chunk.keys) {
+-                seat->notifyKeyboardKey(key,KeyboardKeyState::Pressed);
+-                seat->notifyKeyboardKey(key,KeyboardKeyState::Released);
++                seat->notifyKeyboardKey(key,KeyboardKeyState::Pressed, nextSerial());
++                seat->notifyKeyboardKey(key,KeyboardKeyState::Released, nextSerial());
+             }
+         }
+         seat->keyboard()->setKeymap(agentKeymap);
+@@ -440,7 +446,7 @@
+         }
+         auto *seat = inputSeat();
+         auto setShift = [this, seat](bool pressed) {
+-            seat->notifyKeyboardKey(KEY_LEFTSHIFT, pressed ? KeyboardKeyState::Pressed : KeyboardKeyState::Released);
++            seat->notifyKeyboardKey(KEY_LEFTSHIFT, pressed ? KeyboardKeyState::Pressed : KeyboardKeyState::Released, nextSerial());
+             seat->notifyKeyboardModifiers(pressed ? shiftMask : 0, 0, 0, 0);
+         };
+         bool shifted = false;
+@@ -449,8 +455,8 @@
+                 shifted = stroke.shift;
+                 setShift(shifted);
+             }
+-            seat->notifyKeyboardKey(stroke.key, KeyboardKeyState::Pressed);
+-            seat->notifyKeyboardKey(stroke.key, KeyboardKeyState::Released);
++            seat->notifyKeyboardKey(stroke.key, KeyboardKeyState::Pressed, nextSerial());
++            seat->notifyKeyboardKey(stroke.key, KeyboardKeyState::Released, nextSerial());
+         }
+         if (shifted) setShift(false);
+         return true;
+@@ -549,7 +555,7 @@
+     }
+ public Q_SLOTS:
+     bool Request() {
+-        if (!calledFromDBus() || kwinApp()->screenLockerWatcher()->isLocked()) return false;
++        if (!calledFromDBus() || waylandServer()->isScreenLocked()) return false;
+         const auto sender = message().service();
+         if (grants.contains(sender)) return false;
+ #ifndef KWIN_HAS_WINDOW_INPUT_ROUTING

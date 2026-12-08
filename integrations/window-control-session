@@ -95,10 +95,17 @@ class KdeSettings:
             subprocess.run(["kwriteconfig6", *self.arguments, *args], check=True)
 
 
+def package_configuration(prefix, desktop):
+    """The packaged drop-in: Debian ships it with the docs, RPM in share/ because %doc may be skipped."""
+    debian = prefix / "share/doc" / f"native-window-control-{desktop}" / "window-control.conf"
+    rpm = prefix / "share/native-window-control" / desktop / "window-control.conf"
+    return rpm if rpm.exists() and not debian.exists() else debian
+
+
 def run(desktop, command, *, prefix, reload_manager):
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "native-window-control"
-    sample = prefix / "share/doc" / f"native-window-control-{desktop}" / "window-control.conf"
+    sample = package_configuration(prefix, desktop)
     override = config / "systemd/user" / (UNITS[desktop] + ".d") / "80-native-window-control.conf"
     record = state / (desktop + ".json")
     settings = GnomeSettings() if desktop == "gnome" else KdeSettings(config)

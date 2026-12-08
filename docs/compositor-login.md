@@ -56,3 +56,12 @@ If a managed file has changed independently, the helper reports its path so you 
 Stage the matching routed libraries under `build/routed-mutter` and `build/routed-kwin`, then run `integrations/package-compositor gnome` or `integrations/package-compositor kde`. Use `--stock-copyright` when the matching distro copyright file is in a private sysroot. Outputs go to `dist/`.
 
 `tests/package_session_qualification.py` exercises dpkg install and purge, enable and rollback with a private systemd user manager, and fresh isolated compositor processes. It checks the actual mapped libraries and endpoint availability on each side of rollback. The nested Plasma startup test also runs Debian’s startplasma-wayland and checks its real desktop and panel layout. Physical display-manager login and other distro builds require separate qualification.
+
+## Fedora 42 (experimental)
+
+GitHub Actions builds experimental RPMs for Fedora 42 on x86_64 and aarch64, for GNOME
+(`mutter`/`gnome-shell` `48.8-1.fc42`) and KDE (`kwin` `6.6.4-2.fc42`). The build is described in
+[`packaging/fedora/README.md`](../packaging/fedora/README.md). Install the RPM published for your
+desktop with `sudo dnf install ./native-window-control-<desktop>-0.1-0.experimental2.fc42.<arch>.rpm`.
+Then use the same `codex-window-session-<desktop> enable`, `status` and `rollback` commands as
+above. These builds are not yet tested on a real Fedora login.

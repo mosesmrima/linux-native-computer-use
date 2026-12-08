@@ -1,0 +1,232 @@
+#!/usr/bin/python3
+"""Rebuild a pinned Fedora compositor SRPM with our patch and package the private-libdir RPM.
+
+Runs as root inside a fedora:<release> container (see .github/workflows/compositor-fedora.yml).
+Outputs, per build: the binary RPM, the exact Fedora SRPM used, a sources tarball with our
+patches and packaging, and a manifest fragment for integrations/release/compositor-manifest.json.
+Never compile this on a desktop machine: mutter and kwin need several GB of RAM.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+sys.path.insert(0, str(HERE))
+import fedora_compositor as fc  # noqa: E402
+
+KWIN_NATIVE = ROOT / "native/kwin-window-control"
+SOURCE_PATHS = {
+    "common": ["packaging/fedora", "integrations/window-control-session", "docs/compositor-login.md",
+               "native/gtk-window-identity", "LICENSE"],
+    "gnome": ["native/mutter-window-control"],
+    "kde": ["native/kwin-window-control", "native/kwin-window-control-6.6.4"],
+}
+
+
+def run(*command: str | Path, cwd: Path | None = None) -> None:
+    print("+", " ".join(map(str, command)), flush=True)
+    subprocess.run([str(part) for part in command], check=True, cwd=cwd)
+
+
+def output_of(*command: str) -> str:
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def download(url: str, target: Path, sha256: str) -> Path:
+    if not url.startswith("https://"):
+        raise fc.PackagingError(f"Refusing a non-HTTPS download: {url}")
+    if not (target.exists() and fc.sha256_file(target) == sha256):
+        partial = target.with_suffix(target.suffix + ".part")
+        with urllib.request.urlopen(url, timeout=120) as response, partial.open("wb") as handle:
+            shutil.copyfileobj(response, handle)
+        fc.verify_sha256(partial, sha256)
+        partial.replace(target)
+    fc.verify_sha256(target, sha256)
+    return target
+
+
+def check_repo_versions(pin: fc.DesktopPin) -> None:
+    """The archived Fedora repositories must still serve exactly the versions we require."""
+    for name, version in pin.requires.items():
+        found = output_of("dnf", "-q", "repoquery", "--latest-limit=1", "--arch=" + output_of("rpm", "--eval", "%{_arch}"),
+                          "--qf", "%{version}-%{release}\n", name).splitlines()
+        if found != [version]:
+            raise fc.PackagingError(f"Repository offers {name} {found}, the package pins {version}")
+
+
+def prepare_spec(pins: fc.Pins, pin: fc.DesktopPin, work: Path) -> tuple[Path, Path]:
+    """Install the verified SRPM into a private topdir and add our patches to its spec."""
+    srpm = download(fc.srpm_url(pins, pin.srpm), work / pin.srpm, pin.sha256)
+    topdir = work / "rpmbuild"
+    run("rpm", "-i", "--define", f"_topdir {topdir}", srpm)
+    for patch in pin.patches:
+        shutil.copy2(ROOT / patch, topdir / "SOURCES" / Path(patch).name)
+    spec = topdir / "SPECS" / f"{pin.component}.spec"
+    spec.write_text(fc.inject_patches(spec.read_text(), list(pin.patches)))
+    return topdir, spec
+
+
+def rebuild(topdir: Path, spec: Path, buildroot: Path, stages: str = "-bi") -> None:
+    run("dnf", "-y", "builddep", spec)
+    run("rpmbuild", stages, "--nocheck", "--define", f"_topdir {topdir}", "--define", "debug_package %{nil}",
+        "--define", "_build_id_links none", "--buildroot", buildroot, spec)
+
+
+def copy(source: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, target)
+
+
+def unpacked_source(topdir: Path, component: str) -> Path:
+    tops = sorted(path for path in (topdir / "BUILD").rglob(f"{component}-*") if path.is_dir() and
+                  (path / ("COPYING" if component == "mutter" else "LICENSES")).exists())
+    if not tops:
+        raise fc.PackagingError(f"Cannot find the unpacked {component} source under {topdir}/BUILD")
+    return tops[0]
+
+
+def stage_gnome(buildroot: Path, private: Path, tree: Path, doc: Path) -> None:
+    library, = (buildroot / "usr/lib64").glob("libmutter-16.so.0.*")
+    copy(library, private / "libmutter-16.so.0")
+    typelib = private / "typelib/WindowTrial-1.0.typelib"
+    typelib.parent.mkdir(parents=True, exist_ok=True)
+    run("gi-compile-repository", f"--includedir={buildroot}/usr/lib64/mutter-16", "--includedir=/usr/lib64/mutter-16",
+        "-o", typelib, ROOT / "native/mutter-window-control/WindowTrial-1.0.gir")
+    extension = "window-trial@native-desktop-control"
+    shutil.copytree(ROOT / "native/mutter-window-control" / extension, tree / "usr/share/gnome-shell/extensions" / extension)
+    copy(ROOT / "native/mutter-window-control/WindowTrial-1.0.gir", doc / "WindowTrial-1.0.gir")
+
+
+def build_plugin(pin: fc.DesktopPin, buildroot: Path, work: Path) -> Path:
+    source = work / "plugin"
+    shutil.copytree(KWIN_NATIVE, source, ignore=shutil.ignore_patterns("tests", "*.patch"))
+    run("patch", "-p1", "--fuzz=0", "-i", ROOT / pin.plugin_patch, cwd=source)
+    build = work / "plugin-build"
+    run("cmake", "-S", source, "-B", build, "-DCMAKE_BUILD_TYPE=RelWithDebInfo", f"-DCMAKE_PREFIX_PATH={buildroot}/usr",
+        "-DCMAKE_INSTALL_PREFIX=/usr", "-DKDE_INSTALL_USE_QT_SYS_PATHS=ON",
+        # Never embed the temporary build root as a library search path.
+        "-DCMAKE_SKIP_RPATH=ON")
+    run("cmake", "--build", build, "--parallel")
+    return source
+
+
+def stage_kde(pin: fc.DesktopPin, buildroot: Path, work: Path, private: Path, doc: Path) -> None:
+    library, = (buildroot / "usr/lib64").glob("libkwin.so.6.*")
+    copy(library, private / "libkwin.so.6")
+    # Fedora's own kwin_wayland has cap_sys_nice, which makes ld.so ignore LD_LIBRARY_PATH.
+    copy(buildroot / "usr/bin/kwin_wayland", private / "bin/kwin_wayland")
+    source = build_plugin(pin, buildroot, work)
+    plugin = Path("plugins/kwin/plugins/windowcontroltrial.so")
+    copy(work / "plugin-build/kwin/plugins/windowcontroltrial.so", private / plugin)
+    for pattern in ("*.cpp", "*.h", "CMakeLists.txt", "metadata.json", "README.md", "protocol/*.xml"):
+        for path in source.glob(pattern):
+            copy(path, doc / "plugin-source" / path.relative_to(source))
+
+
+def stage(pins: fc.Pins, desktop: str, topdir: Path, buildroot: Path, work: Path) -> Path:
+    pin = pins.desktops[desktop]
+    package = fc.package_name(desktop)
+    tree = work / "stage"
+    private = tree / fc.LIBDIR.lstrip("/") / desktop
+    doc = tree / "usr/share/doc" / package
+    licenses = tree / "usr/share/licenses" / package
+    if desktop == "gnome":
+        stage_gnome(buildroot, private, tree, doc)
+    else:
+        stage_kde(pin, buildroot, work, private, doc)
+    upstream = unpacked_source(topdir, pin.component)
+    for item in ([upstream / "COPYING"] if desktop == "gnome" else sorted((upstream / "LICENSES").glob("*"))):
+        copy(item, licenses / item.name)
+    copy(ROOT / "LICENSE", licenses / "LICENSE.native-window-control")
+    copy(ROOT / "integrations/window-control-session", tree / "usr/bin" / f"codex-window-session-{desktop}")
+    (tree / "usr/bin" / f"codex-window-session-{desktop}").chmod(0o755)
+    config = tree / "usr/share/native-window-control" / desktop / "window-control.conf"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(fc.session_config(desktop))
+    copy(ROOT / "docs/compositor-login.md", doc / "compositor-login.md")
+    for patch in (*pin.patches, *([pin.plugin_patch] if pin.plugin_patch else [])):
+        copy(ROOT / patch, doc / Path(patch).name)
+    copy(ROOT / "native/gtk-window-identity/gtk-4.18.6.patch", doc / "gtk-4.18.6.patch")
+    copy(ROOT / "native/gtk-window-identity/README.md", doc / "gtk-window-identity.md")
+    return tree
+
+
+def package(pins: fc.Pins, desktop: str, tree: Path, work: Path, output: Path) -> Path:
+    rpm_arch = output_of("rpm", "--eval", "%{_arch}")
+    rpmdir = work / "rpms"
+    run("rpmbuild", "-bb", "--define", f"_topdir {work / 'nwc'}", "--define", f"_rpmdir {rpmdir}",
+        "--define", "_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm",
+        "--define", f"desktop {desktop}", "--define", f"stagedir {tree}", "--define", f"dist {pins.dist}",
+        "--define", f"nwc_version {pins.version}", "--define", f"nwc_release {pins.rpm_release}",
+        "--define", f"nwc_license {pins.desktops[desktop].license}",
+        "--define", f"nwc_requires {fc.rpm_requires(pins, desktop)}", HERE / "native-window-control.spec")
+    name = fc.rpm_filename(pins, desktop, rpm_arch)
+    built = rpmdir / name
+    if not built.is_file():
+        raise fc.PackagingError(f"rpmbuild did not produce {name}")
+    shutil.copy2(built, output / name)
+    return output / name
+
+
+def build(desktop: str, output: Path, work: Path, pins_path: Path) -> None:
+    pins = fc.load_pins(pins_path, ROOT)
+    pin = pins.desktops[desktop]
+    output.mkdir(parents=True, exist_ok=True)
+    work.mkdir(parents=True, exist_ok=True)
+    check_repo_versions(pin)
+    topdir, spec = prepare_spec(pins, pin, work)
+    buildroot = work / "buildroot"
+    rebuild(topdir, spec, buildroot)
+    rpm = package(pins, desktop, stage(pins, desktop, topdir, buildroot, work), work, output)
+    shutil.copy2(work / pin.srpm, output / pin.srpm)
+    tarball = fc.write_source_tarball(ROOT, SOURCE_PATHS["common"] + SOURCE_PATHS[desktop],
+                                      output / fc.source_tarball_name(pins, desktop), fc.package_name(desktop) + "-sources")
+    sources = [{"asset": path.name, "sha256": fc.sha256_file(path)} for path in (output / pin.srpm, tarball)]
+    rpm_arch = output_of("rpm", "--eval", "%{_arch}")
+    fragment = fc.manifest_fragment(pins, desktop, rpm_arch, rpm.name, fc.sha256_file(rpm), sources)
+    target = output / f"fragment-{fragment[0]['id']}.json"
+    target.write_text(json.dumps(fragment, indent=2) + "\n")
+    print(target.read_text())
+
+
+def check_patches(work: Path, pins_path: Path) -> None:
+    """Cheap gate: every pinned patch applies with zero fuzz on top of Fedora's %prep."""
+    pins = fc.load_pins(pins_path, ROOT)
+    for label, pin in [*pins.desktops.items(), ("gtk4", pins.gtk_check)]:
+        if pin is None:
+            continue
+        topdir, spec = prepare_spec(pins, pin, work / label)
+        run("rpmbuild", "-bp", "--nodeps", "--define", f"_topdir {topdir}", spec)
+        if pin.plugin_patch:
+            source = work / label / "plugin"
+            shutil.copytree(KWIN_NATIVE, source, ignore=shutil.ignore_patterns("tests", "*.patch"))
+            run("patch", "-p1", "--fuzz=0", "--dry-run", "-i", ROOT / pin.plugin_patch, cwd=source)
+        print(f"{label}: patches apply to {pin.srpm}", flush=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("desktop", choices=[*fc.DESKTOPS, "check-patches"])
+    parser.add_argument("--output", type=Path, default=ROOT / "dist/fedora")
+    parser.add_argument("--work", type=Path, default=Path("/var/tmp/nwc-build"))
+    parser.add_argument("--pins", type=Path, default=HERE / "fedora-42.json")
+    args = parser.parse_args()
+    try:
+        if args.desktop == "check-patches":
+            check_patches(args.work.resolve(), args.pins)
+        else:
+            build(args.desktop, args.output.resolve(), args.work.resolve(), args.pins)
+    except (fc.PackagingError, OSError, subprocess.CalledProcessError, ValueError) as error:
+        parser.exit(1, f"build-compositor: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

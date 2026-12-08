@@ -19,6 +19,7 @@ extend-include = [
     "integrations/sky-window",
     "integrations/nested-gnome",
     "integrations/npm/bin/linux-native-computer-use",
+    "packaging/fedora/build-compositor",
 ]
 
 [tool.ruff.lint]

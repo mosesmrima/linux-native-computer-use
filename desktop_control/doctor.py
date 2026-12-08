@@ -21,6 +21,9 @@ SYMBOLS = {OK: "✓", WARN: "!", FAIL: "✗", INFO: "·"}
 GNOME_SHELL = "48.7-0+deb13u2"
 LIBMUTTER = "48.7-0+deb13u1"
 KWIN = "6.3.6"
+# Experimental Fedora 42 builds (packaging/fedora/fedora-42.json) need these exact RPM versions.
+FEDORA_GNOME = {"gnome-shell": "48.8-1.fc42", "mutter": "48.8-1.fc42"}
+FEDORA_KWIN = "6.6.4-2.fc42"
 BUNDLED_CODEX = Path("/usr/lib/chatgpt/resources/codex")
 APT_HINT = ("sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-atspi-2.0 gir1.2-gdkpixbuf-2.0 "
             "at-spi2-core")
@@ -192,7 +195,30 @@ def dpkg_version(package: str) -> str | None:
     return output.split(" ", 1)[1]
 
 
-def check_compositor(version_of: Callable[[str], str | None] = dpkg_version) -> list[Check]:
+def rpm_version(package: str) -> str | None:
+    code, output = _run(["rpm", "-q", "--qf", "%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\\n", package])
+    if code or not output:
+        return None
+    return output.splitlines()[0]
+
+
+def _fedora_compositor(version_of: Callable[[str], str | None]) -> list[Check]:
+    checks = []
+    shell, mutter = version_of("gnome-shell"), version_of("mutter")
+    if shell or mutter:
+        matched = {"gnome-shell": shell, "mutter": mutter} == FEDORA_GNOME
+        checks.append(Check("gnome", OK if matched else WARN, f"gnome-shell {shell}, mutter {mutter}",
+                            "" if matched else "Experimental compositor mode needs gnome-shell and mutter "
+                            f"{FEDORA_GNOME['mutter']}."))
+    kwin = version_of("kwin")
+    if kwin:
+        matched = kwin == FEDORA_KWIN
+        checks.append(Check("kde", OK if matched else WARN, f"kwin {kwin}",
+                            "" if matched else f"Experimental compositor mode needs kwin {FEDORA_KWIN}."))
+    return checks
+
+
+def _debian_compositor(version_of: Callable[[str], str | None]) -> list[Check]:
     checks = []
     shell, mutter = version_of("gnome-shell"), version_of("libmutter-16-0")
     if shell or mutter:
@@ -205,6 +231,17 @@ def check_compositor(version_of: Callable[[str], str | None] = dpkg_version) -> 
         matched = kwin.startswith(KWIN)
         checks.append(Check("kde", OK if matched else WARN, f"kwin {kwin}",
                             "" if matched else f"Compositor mode needs KWin {KWIN}."))
+    return checks
+
+
+def check_compositor(version_of: Callable[[str], str | None] | None = None,
+                     release: dict[str, str] | None = None) -> list[Check]:
+    """Report the stock compositor versions and installed backend packages (dpkg or rpm)."""
+    if release is None:
+        release = os_release() if version_of is None else {}
+    fedora = release.get("ID") == "fedora"
+    version_of = version_of or (rpm_version if fedora else dpkg_version)
+    checks = (_fedora_compositor if fedora else _debian_compositor)(version_of)
     for desktop in ("gnome", "kde"):
         installed = version_of(f"native-window-control-{desktop}")
         if installed:
