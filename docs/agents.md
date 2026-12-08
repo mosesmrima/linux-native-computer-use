@@ -69,7 +69,7 @@ Any of these ends access immediately. The next command reports it.
 - closing the window
 - 30 idle minutes (change with `select --idle-minutes N`)
 
-While a session is active, the daemon also shows a tray indicator (StatusNotifierItem) whose tooltip reads "Agent controlling *title* (*app*)" and whose menu offers **Stop agent access** and the session ID. KDE Plasma shows it natively; GNOME needs the AppIndicator extension. Without a tray, only the notification appears. `linux-native-computer-use doctor` reports which applies. `select` and `status` print `"tray_indicator": true` when a tray accepted it.
+While a session is active, the daemon also shows a tray indicator (StatusNotifierItem) whose tooltip reads "Agent controlling *title* (*app*)" and whose menu offers **Stop agent access** and the session ID. KDE Plasma shows it natively; GNOME needs the AppIndicator extension. Without a tray, only the notification appears. `linux-native-computer-use doctor` reports which applies. `select` and `status` print `"tray_indicator": true` when a tray accepted it at select time (the value is not updated if a tray appears or goes away later).
 
 ## Dedicated Codex turns
 

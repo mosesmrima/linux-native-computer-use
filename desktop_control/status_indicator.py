@@ -36,6 +36,7 @@ MENU_PATH = "/MenuBar"
 ERROR = "io.github.mosesmrima.NativeLinuxComputerUse.Indicator"
 ICON = "input-mouse"
 MAX_TEXT = 80
+REGISTER_TIMEOUT_MS = 1500
 ROOT_ITEM, STOP_ITEM, SEPARATOR_ITEM, SESSION_ITEM = 0, 1, 2, 3
 STOP_LABEL = "Stop agent access"
 _names = itertools.count(1)
@@ -111,6 +112,31 @@ def _call(bus: Any, owner: str, path: str, interface: str, method: str, signatur
     params = GLib.Variant(signature, values) if signature else None
     return bus.call_sync(owner, path, interface, method, params, None,
                          Gio.DBusCallFlags.NO_AUTO_START, timeout, None).unpack()
+
+
+def _call_serving(bus: Any, owner: str, path: str, interface: str, method: str, signature: str,
+                  values: tuple, timeout: int) -> tuple:
+    """Call a peer while still answering calls to our own objects.
+
+    A watcher may read the item's properties before it replies to the registration. A blocking
+    ``call_sync`` would leave those reads unanswered until the timeout, so the default main context,
+    where our objects are dispatched, keeps running until the reply or a hard deadline.
+    """
+    outcome: list[Any] = []
+    bus.call(owner, path, interface, method, GLib.Variant(signature, values), None,
+             Gio.DBusCallFlags.NO_AUTO_START, timeout, None, lambda _bus, result: outcome.append(result))
+    expired: list[bool] = []
+    deadline = GLib.timeout_add(timeout + 500, lambda: expired.append(True) or GLib.SOURCE_REMOVE)
+    context = GLib.MainContext.default()
+    try:
+        while not outcome and not expired:
+            context.iteration(True)
+    finally:
+        if not expired:
+            GLib.source_remove(deadline)
+    if not outcome:
+        raise GLib.Error(f"No reply to {method}")
+    return bus.call_finish(outcome[0]).unpack()
 
 
 class StatusIndicator:
@@ -202,8 +228,8 @@ class StatusIndicator:
             invocation.return_value(handler(*args))
         except LookupError as error:
             invocation.return_dbus_error(f"{ERROR}.UnknownItem", str(error))
-        except (GLib.Error, RuntimeError, OSError) as error:
-            invocation.return_dbus_error(f"{ERROR}.StopFailed", str(error))
+        except Exception as error:  # noqa: BLE001 - an unanswered call would hang the tray host
+            invocation.return_dbus_error(f"{ERROR}.StopFailed", str(error) or type(error).__name__)
 
     def _require_item(self, item_id: int) -> dict[str, GLib.Variant]:
         items = self._menu_items()
@@ -253,7 +279,8 @@ class StatusIndicator:
 
     def _register_with_watcher(self) -> bool:
         try:
-            _call(self.bus, WATCHER, WATCHER_PATH, WATCHER, "RegisterStatusNotifierItem", "(s)", (self.name,))
+            _call_serving(self.bus, WATCHER, WATCHER_PATH, WATCHER, "RegisterStatusNotifierItem", "(s)",
+                          (self.name,), REGISTER_TIMEOUT_MS)
         except GLib.Error:
             return False  # No tray on this desktop: the notification is the visible signal.
         return True
@@ -306,7 +333,7 @@ def attach_indicator(resources: ExitStack, bus: Any, description: dict[str, Any]
                          description.get("application", ""))
     try:
         indicator = StatusIndicator(bus, info, revoke).__enter__()
-    except (GLib.Error, RuntimeError) as error:
+    except Exception as error:  # noqa: BLE001 - the indicator is optional; the grant must not fail
         _log(f"Tray indicator unavailable: {error}")
         return False
     resources.callback(indicator.close)

@@ -21,8 +21,10 @@ class FakeInvocation:
 
 
 class FakeBus:
-    def __init__(self, *, watcher=True, register_fails=False):
+    def __init__(self, *, watcher=True, register_fails=False, strict=False):
         self.watcher = watcher
+        self.strict = strict
+        self.watcher_saw = None
         self.register_fails = register_fails
         self.objects = {}
         self.next_id = 0
@@ -61,6 +63,29 @@ class FakeBus:
             return GLib.Variant("()", ())
         return GLib.Variant("(u)", (1,))
 
+    def call(self, owner, path, interface, method, params, reply_type, flags, timeout, cancellable, callback):
+        """Asynchronous call answered from the default main context, like GDBus."""
+        def finish():
+            try:
+                callback(self, self.call_sync(owner, path, interface, method, params, reply_type, flags,
+                                              timeout, cancellable))
+            except GLib.Error as error:
+                callback(self, error)
+            return GLib.SOURCE_REMOVE
+
+        def watcher_reads_item():  # A strict watcher reads the item before it replies.
+            self.watcher_saw = dispatch_to(self.objects, si.ITEM_PATH, "org.freedesktop.DBus.Properties",
+                                           "GetAll", "(s)", (si.ITEM_INTERFACE,))
+            GLib.idle_add(finish)
+            return GLib.SOURCE_REMOVE
+
+        GLib.idle_add(watcher_reads_item if self.strict and self.watcher else finish)
+
+    def call_finish(self, result):
+        if isinstance(result, GLib.Error):
+            raise result
+        return result
+
     def methods(self, name):
         return [call for call in self.calls if call[1] == name]
 
@@ -69,6 +94,13 @@ class FakeBus:
             if member == "NameOwnerChanged" and arg0 == si.WATCHER:
                 callback(self, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
                          member, GLib.Variant("(sss)", (si.WATCHER, "", new_owner)))
+
+
+def dispatch_to(objects, path, interface, method, signature, values):
+    handler = next(method_ for path_, _name, method_ in objects.values() if path_ == path)
+    invocation = FakeInvocation()
+    handler(None, ":1.2", path, interface, method, GLib.Variant(signature, values), invocation)
+    return invocation
 
 
 def dispatch(indicator, path, interface, method, signature=None, values=()):
@@ -247,3 +279,36 @@ def test_attach_indicator_without_watcher_reports_false():
     with ExitStack() as stack:
         assert si.attach_indicator(stack, bus, description, lambda: None) is False
         assert len(bus.objects) == 2  # stays exported, so a watcher that appears later can show it
+
+
+def test_registration_keeps_serving_while_a_strict_watcher_reads_the_item():
+    """The watcher may read our properties before answering; a blocking call would deadlock."""
+    bus = FakeBus(strict=True)
+    with si.StatusIndicator(bus, INFO, lambda: None) as indicator:
+        assert indicator.shown
+        assert bus.watcher_saw is not None and bus.watcher_saw.error is None
+        assert bus.watcher_saw.value.unpack()[0]["Title"].startswith("Agent controlling")
+
+
+def test_registration_gives_up_after_its_deadline(monkeypatch):
+    bus = FakeBus()
+    bus.call = lambda *args: None  # never answers
+    monkeypatch.setattr(si, "REGISTER_TIMEOUT_MS", 50)
+    with si.StatusIndicator(bus, INFO, lambda: None) as indicator:
+        assert not indicator.shown
+
+
+def test_unexpected_stop_error_is_returned_not_raised():
+    def broken():
+        raise ValueError("odd")
+
+    indicator = si.StatusIndicator(FakeBus(), INFO, broken)
+    invocation = dispatch(indicator, si.MENU_PATH, si.MENU_INTERFACE, "Event", "(isvu)",
+                          (si.STOP_ITEM, "clicked", GLib.Variant("s", ""), 0))
+    assert invocation.error and invocation.error[0].endswith("StopFailed")
+
+
+def test_attach_indicator_never_breaks_select():
+    description = {"session_id": "b" * 16, "title": "T", "application": "A"}
+    with ExitStack() as stack:
+        assert si.attach_indicator(stack, object(), description, lambda: None) is False
