@@ -1,13 +1,23 @@
 #!/usr/bin/python3
-"""Package the tested Debian 13 compositor backend in a private library directory."""
+"""Package a patched compositor library in a private, version-matched library directory.
+
+The recipe for this distro, release and desktop (integrations/release/compositor-builds.json)
+fixes the patch, the exact distro versions in Depends and the package version.
+"""
 import argparse
+import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent
-LIBDIR = "usr/lib/x86_64-linux-gnu/native-window-control"
+sys.path.insert(0, str(ROOT / "integrations/release"))
+from compositor_recipes import Recipe, find_recipe, os_release  # noqa: E402
+
+MULTIARCH = {"amd64": "x86_64-linux-gnu", "arm64": "aarch64-linux-gnu"}
+EXTRA_DEPENDS = {"gnome": ("python3", "systemd", "python3-gi"), "kde": ("python3", "systemd", "libkf6config-bin")}
 
 
 def copy(source, target):
@@ -15,69 +25,124 @@ def copy(source, target):
     shutil.copy2(source, target)
 
 
-def build(desktop, stock_copyright, output):
-    gnome = desktop == "gnome"
-    package = f"native-window-control-{desktop}"
-    component = "mutter" if gnome else "kwin"
+def host_architecture():
+    """Debian architecture and multiarch triplet of the build host."""
+    try:
+        arch, triplet = subprocess.check_output(
+            ["dpkg-architecture", "-qDEB_HOST_ARCH", "-qDEB_HOST_MULTIARCH"], text=True).split()
+        return arch, triplet
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        arch = subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip()
+        if arch not in MULTIARCH:
+            raise SystemExit(f"Unsupported architecture {arch}") from None
+        return arch, MULTIARCH[arch]
+
+
+def control_text(recipe: Recipe, arch: str) -> str:
+    component = "mutter" if recipe.desktop == "gnome" else "kwin"
+    return (f"Package: {recipe.package}\nVersion: {recipe.package_version}\nArchitecture: {arch}\n"
+            f"Depends: {recipe.depends(EXTRA_DEPENDS[recipe.desktop])}\nMaintainer: Local build <nobody@localhost>\n"
+            f"Description: Opt-in {component} backend for consented single-window input\n"
+            " Contains the version-matched private library and the desktop picker.\n"
+            " Session activation is a separate per-user choice.\n")
+
+
+def identity(recipe: Recipe, arch: str) -> dict:
+    """What the session helper checks before activation: this build and its exact requirements."""
+    return {"schema": 1, "id": recipe.build_id(arch), "desktop": recipe.desktop, "distro": recipe.distro,
+            "release": recipe.release, "arch": arch, "requires": dict(recipe.requires)}
+
+
+def service_config(desktop: str, libdir: str, triplet: str) -> str:
+    if desktop == "gnome":
+        extra = f"GI_TYPELIB_PATH=/{libdir}/{desktop}/typelib:/usr/lib/{triplet}/mutter-16"
+    else:
+        extra = f"QT_PLUGIN_PATH=/{libdir}/{desktop}/plugins"
+    return ("[Service]\nEnvironment=NATIVE_WINDOW_CONTROL=1\n"
+            f"Environment=LD_LIBRARY_PATH=/{libdir}/{desktop}\nEnvironment={extra}\n")
+
+
+def stage_docs(recipe: Recipe, tree: Path, stock_copyright: Path, native: Path) -> Path:
+    doc = tree / "usr/share/doc" / recipe.package
+    copy(stock_copyright, doc / "copyright")
+    copy(ROOT / "docs/compositor-login.md", doc / "compositor-login.md")
+    patch = ROOT / recipe.patch
+    copy(patch, doc / patch.name)
+    copy(ROOT / "native/gtk-window-identity/gtk-4.18.6.patch", doc / "gtk-4.18.6.patch")
+    copy(ROOT / "native/gtk-window-identity/README.md", doc / "gtk-window-identity.md")
+    if recipe.desktop == "gnome":
+        copy(native / "WindowTrial-1.0.gir", doc / "WindowTrial-1.0.gir")
+    else:
+        for pattern in ("*.cpp", "*.h", "CMakeLists.txt", "metadata.json", "README.md", "protocol/*.xml"):
+            for path in native.glob(pattern):
+                copy(path, doc / "plugin-source" / path.relative_to(native))
+    return doc
+
+
+def stage_libraries(desktop: str, private: Path, tree: Path, built: Path, typelib: Path, native: Path):
+    if desktop == "gnome":
+        copy(built / "src/libmutter-16.so.0.0.0", private / "libmutter-16.so.0")
+        copy(typelib, private / "typelib/WindowTrial-1.0.typelib")
+        extension = "window-trial@native-desktop-control"
+        shutil.copytree(native / extension, tree / "usr/share/gnome-shell/extensions" / extension)
+    else:
+        copy(built / "lib/libkwin.so.6", private / "libkwin.so.6")
+        plugin = Path("plugins/kwin/plugins/windowcontroltrial.so")
+        copy(built / plugin, private / plugin)
+
+
+def build(recipe: Recipe, arch: str, triplet: str, stock_copyright: Path, output: Path,
+          built: Path, typelib: Path) -> Path:
+    desktop = recipe.desktop
+    component = "mutter" if desktop == "gnome" else "kwin"
     native = ROOT / "native" / f"{component}-window-control"
-    built = ROOT / "build" / f"routed-{component}"
-    if subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip() != "amd64":
-        raise SystemExit("These packages target the tested Debian amd64 ABI")
-    depends = ("gnome-shell (= 48.7-0+deb13u2), libmutter-16-0 (= 48.7-0+deb13u1)" if gnome else
-               "kwin-wayland (= 4:6.3.6-1+deb13u1), libkwin6 (= 4:6.3.6-1+deb13u1)")
-    depends += ", python3, systemd, " + ("python3-gi" if gnome else "libkf6config-bin")
+    libdir = f"usr/lib/{triplet}/native-window-control"
     output.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix=package + "-", dir=output) as temp:
+    with TemporaryDirectory(prefix=recipe.package + "-", dir=output) as temp:
         work = Path(temp)
         tree = work / "package"
-        private = tree / LIBDIR / desktop
-        doc = tree / "usr/share/doc" / package
-        copy(stock_copyright, doc / "copyright")
+        doc = stage_docs(recipe, tree, stock_copyright, native)
         copy(ROOT / "integrations/window-control-session", tree / "usr/bin" / f"codex-window-session-{desktop}")
-        copy(ROOT / "docs/compositor-login.md", doc / "compositor-login.md")
-        patch, = native.glob("*.patch")
-        copy(patch, doc / patch.name)
-        copy(ROOT / "native/gtk-window-identity/gtk-4.18.6.patch", doc / "gtk-4.18.6.patch")
-        copy(ROOT / "native/gtk-window-identity/README.md", doc / "gtk-window-identity.md")
-        if gnome:
-            copy(native / "WindowTrial-1.0.gir", doc / "WindowTrial-1.0.gir")
-        else:
-            for pattern in ("*.cpp", "*.h", "CMakeLists.txt", "metadata.json", "README.md", "protocol/*.xml"):
-                for path in native.glob(pattern):
-                    copy(path, doc / "plugin-source" / path.relative_to(native))
-        if gnome:
-            copy(built / "src/libmutter-16.so.0.0.0", private / "libmutter-16.so.0")
-            copy(ROOT / "build/mutter-trial/WindowTrial-1.0.typelib", private / "typelib/WindowTrial-1.0.typelib")
-            extension = "window-trial@native-desktop-control"
-            shutil.copytree(native / extension, tree / "usr/share/gnome-shell/extensions" / extension)
-            extra = f"GI_TYPELIB_PATH=/{LIBDIR}/{desktop}/typelib:/usr/lib/x86_64-linux-gnu/mutter-16"
-        else:
-            copy(built / "lib/libkwin.so.6", private / "libkwin.so.6")
-            plugin = Path("plugins/kwin/plugins/windowcontroltrial.so")
-            copy(built / plugin, private / plugin)
-            extra = f"QT_PLUGIN_PATH=/{LIBDIR}/{desktop}/plugins"
-        config = ("[Service]\nEnvironment=NATIVE_WINDOW_CONTROL=1\n"
-                  f"Environment=LD_LIBRARY_PATH=/{LIBDIR}/{desktop}\nEnvironment={extra}\n")
-        (doc / "window-control.conf").write_text(config)
+        helper = tree / "usr/share" / recipe.package
+        copy(ROOT / "desktop_control/compositor_builds.py", helper / "compositor_builds.py")
+        stage_libraries(desktop, tree / libdir / desktop, tree, built, typelib, native)
+        (doc / "window-control.conf").write_text(service_config(desktop, libdir, triplet))
+        (doc / "build.json").write_text(json.dumps(identity(recipe, arch), indent=2) + "\n")
         control = tree / "DEBIAN/control"
         control.parent.mkdir()
-        control.write_text(f"Package: {package}\nVersion: 0.1~experimental2\nArchitecture: amd64\n"
-                           f"Depends: {depends}\nMaintainer: Local build <nobody@localhost>\n"
-                           f"Description: Opt-in {component} backend for consented single-window input\n"
-                           " Contains the version-matched private library and the desktop picker.\n"
-                           " Session activation is a separate per-user choice.\n")
-        name = f"{package}_0.1~experimental2_amd64.deb"
+        control.write_text(control_text(recipe, arch))
+        name = recipe.deb_name(arch)
         subprocess.run(["dpkg-deb", "--root-owner-group", "-Zgzip", "-z3", "--build",
                         str(tree), str(work / name)], check=True)
         (work / name).replace(output / name)
-        print(output / name)
+    return output / name
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("desktop", choices=["gnome", "kde"])
+    host = os_release()
+    parser.add_argument("--distro", default=host.get("ID"), help="recipe distro (default: this host)")
+    parser.add_argument("--release", default=host.get("VERSION_ID"), help="recipe release (default: this host)")
+    parser.add_argument("--arch", help="Debian architecture (default: this host); requires --multiarch")
+    parser.add_argument("--multiarch", help="multiarch triplet matching --arch")
+    parser.add_argument("--built", type=Path, help="routed build tree (default: build/routed-mutter|kwin)")
+    parser.add_argument("--typelib", type=Path, default=ROOT / "build/mutter-trial/WindowTrial-1.0.typelib")
+    parser.add_argument("--stock-copyright", type=Path, help="copyright file from the matching distro library package")
+    parser.add_argument("--output", type=Path, default=ROOT / "dist")
+    args = parser.parse_args(argv)
+    if bool(args.arch) != bool(args.multiarch):
+        parser.error("--arch and --multiarch go together")
+    arch, triplet = (args.arch, args.multiarch) if args.arch else host_architecture()
+    try:
+        recipe = find_recipe(args.distro or "", args.release or "", args.desktop)
+    except LookupError as error:
+        parser.exit(1, f"{error}\n")
+    component = "mutter" if args.desktop == "gnome" else "kwin"
+    stock = args.stock_copyright or Path("/usr/share/doc") / recipe.copyright_package / "copyright"
+    built = (args.built or ROOT / "build" / f"routed-{component}").resolve()
+    print(build(recipe, arch, triplet, stock, args.output.resolve(), built, args.typelib.resolve()))
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("desktop", choices=["gnome", "kde"])
-    parser.add_argument("--stock-copyright", type=Path, help="copyright file from the matching Debian library package")
-    parser.add_argument("--output", type=Path, default=ROOT / "dist")
-    args = parser.parse_args()
-    stock = "libmutter-16-0" if args.desktop == "gnome" else "libkwin6"
-    build(args.desktop, args.stock_copyright or Path("/usr/share/doc") / stock / "copyright", args.output.resolve())
+    main()

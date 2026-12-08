@@ -1,0 +1,119 @@
+#!/bin/sh
+# Build one native-window-control package from the distro's own pinned source, inside a disposable
+# Debian or Ubuntu container running as root (the compositor-debs workflow). Never run on a desktop.
+#
+# Usage: integrations/build-compositor-deb gnome|kde OUTPUT_DIR
+# Output: OUTPUT_DIR/<package>.deb, OUTPUT_DIR/sources/<exact distro source files>,
+#         OUTPUT_DIR/fragment-<build id>.json (manifest fragment, tag compositor-vPENDING).
+set -eu
+test "$#" = 2 || { echo "Usage: build-compositor-deb gnome|kde OUTPUT_DIR" >&2; exit 2; }
+desktop=$1
+case "$desktop" in gnome|kde) ;; *) echo "desktop must be gnome or kde" >&2; exit 2 ;; esac
+test "$(id -u)" = 0 || { echo "Run inside a disposable build container as root" >&2; exit 1; }
+test -f /.dockerenv || test -n "${GITHUB_ACTIONS:-}" || { echo "Refusing to modify a non-container system" >&2; exit 1; }
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+mkdir -p "$2"
+out=$(CDPATH='' cd -- "$2" && pwd)
+recipes="$root/integrations/release/compositor_recipes.py"
+export DEBIAN_FRONTEND=noninteractive
+
+log() { printf '\n==> %s\n' "$*"; }
+
+log "Enabling deb-src for the distro archive"
+for list in /etc/apt/sources.list.d/*.sources; do
+    sed -i 's/^Types: deb$/Types: deb deb-src/' "$list"
+done
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends ca-certificates build-essential dpkg-dev fakeroot patch \
+    python3 binutils >/dev/null
+
+eval "$(python3 "$recipes" env --desktop "$desktop")"
+arch=$(dpkg-architecture -qDEB_HOST_ARCH)
+triplet=$(dpkg-architecture -qDEB_HOST_MULTIARCH)
+gnu=$(dpkg-architecture -qDEB_HOST_GNU_TYPE)
+work=$(mktemp -d /tmp/compositor-XXXXXXXX)
+chmod 755 "$work"
+mkdir "$work/sources"
+chmod 777 "$work/sources"
+
+log "Downloading $RECIPE_SOURCE $RECIPE_VERSION (apt verifies the signed index; we verify pinned sha256)"
+(cd "$work/sources" && apt-get source --download-only -qq "$RECIPE_SOURCE=$RECIPE_VERSION")
+python3 "$recipes" verify-sources --desktop "$desktop" "$work/sources"
+dsc=$(find "$work/sources" -maxdepth 1 -name '*.dsc')
+dpkg-source -x "$dsc" "$work/tree" >/dev/null
+tree="$work/tree"
+
+log "Installing build dependencies"
+apt-get build-dep -y -qq "$tree" >/dev/null
+apt-get install -y -qq --no-install-recommends "$RECIPE_DEV_PACKAGE=$RECIPE_VERSION" >/dev/null
+
+log "Applying $RECIPE_PATCH with zero fuzz"
+patch -d "$tree" -p1 --fuzz=0 --no-backup-if-mismatch < "$root/$RECIPE_PATCH"
+
+log "Configuring with the distro's own options"
+DEB_BUILD_OPTIONS="nocheck nodoc parallel=$(nproc)"
+export DEB_BUILD_OPTIONS
+(cd "$tree" && debian/rules override_dh_auto_configure)
+build="$tree/obj-$gnu"
+
+# The private library replaces the distro copy at runtime, so it must export everything the
+# distro library exports; missing symbols mean configure options drifted from the distro build.
+check_exports() {
+    nm -D --defined-only "$1" | awk '{print $NF}' | sort -u > "$work/distro.syms"
+    nm -D --defined-only "$2" | awk '{print $NF}' | sort -u > "$work/patched.syms"
+    missing=$(comm -23 "$work/distro.syms" "$work/patched.syms")
+    test -z "$missing" || { echo "Patched library lacks distro exports:" >&2; echo "$missing" >&2; exit 1; }
+}
+
+rm -rf "$root/build/routed-$RECIPE_SOURCE" "$root/build/mutter-trial"
+if [ "$desktop" = gnome ]; then
+    api=$(( ${RECIPE_UPSTREAM%%.*} - 32 ))
+    log "Building libmutter-$api"
+    ninja -C "$build" "src/libmutter-$api.so.0.0.0"
+    mkdir -p "$root/build/routed-mutter/src" "$root/build/mutter-trial"
+    library="$root/build/routed-mutter/src/libmutter-$api.so.0.0.0"
+    cp -L "$build/src/libmutter-$api.so.0.0.0" "$library"
+    strip --strip-debug "$library"
+    check_exports "$(readlink -f "/usr/lib/$triplet/libmutter-$api.so.0")" "$library"
+    compiler=$(command -v gi-compile-repository || true)
+    test -n "$compiler" || compiler="/usr/lib/$triplet/glib-2.0/gi-compile-repository"
+    test -x "$compiler" || compiler=$(command -v g-ir-compiler)
+    "$compiler" --includedir="/usr/lib/$triplet/mutter-$api" \
+        -o "$root/build/mutter-trial/WindowTrial-1.0.typelib" "$root/native/mutter-window-control/WindowTrial-1.0.gir"
+else
+    log "Building libkwin"
+    cmake --build "$build" --target kwin --parallel "$(nproc)"
+    built=$(find "$build" -name 'libkwin.so.6' | head -n 1)
+    test -n "$built" || { echo "libkwin.so.6 was not produced" >&2; exit 1; }
+    mkdir -p "$root/build/routed-kwin/lib"
+    library="$root/build/routed-kwin/lib/libkwin.so.6"
+    cp -L "$built" "$library"
+    strip --strip-debug "$library"
+    system=$(readlink -f "/usr/lib/$triplet/libkwin.so.6")
+    check_exports "$system" "$library"
+    log "Building the plugin against the patched headers and library (container-local overlay)"
+    grep '^+++ b/src/.*\.h$' "$root/$RECIPE_PATCH" | sed 's|^+++ b/src/||' | while read -r header; do
+        if [ -f "/usr/include/kwin/$header" ]; then cp "$tree/src/$header" "/usr/include/kwin/$header"; fi
+    done
+    cp "$library" "$system"
+    cmake -S "$root/native/kwin-window-control" -B "$root/build/routed-kwin/plugins" \
+        -DKWIN_REQUIRED_VERSION="$RECIPE_UPSTREAM" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+        -DCMAKE_INSTALL_PREFIX=/usr -DKDE_INSTALL_USE_QT_SYS_PATHS=ON
+    cmake --build "$root/build/routed-kwin/plugins" --target windowcontroltrial --parallel "$(nproc)"
+    strip --strip-debug "$root/build/routed-kwin/plugins/kwin/plugins/windowcontroltrial.so"
+fi
+
+log "Packaging"
+deb=$(python3 "$root/integrations/package-compositor" "$desktop" --arch "$arch" --multiarch "$triplet" \
+    --stock-copyright "$tree/debian/copyright" --output "$out" | tail -n 1)
+dpkg-deb --info "$deb"
+log "Checking that Depends resolves to the exact archive versions"
+apt-get install -s "$deb" >/dev/null
+
+mkdir -p "$out/sources"
+for file in $RECIPE_SOURCE_FILES; do cp "$work/sources/$file" "$out/sources/"; done
+# shellcheck source=/dev/null
+id="$(. /etc/os-release && printf '%s-%s' "$ID" "$VERSION_ID")-$desktop-$arch"
+python3 "$recipes" fragment --desktop "$desktop" --arch "$arch" --deb "$deb" > "$out/fragment-$id.json"
+(cd "$out" && sha256sum ./*.deb sources/*)
+rm -rf "$work"

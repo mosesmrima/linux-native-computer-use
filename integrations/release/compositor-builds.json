@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "package_version": "0.1~experimental2",
+  "recipes": [
+    {
+      "distro": "debian",
+      "release": "13",
+      "desktop": "gnome",
+      "image": "debian:trixie",
+      "source": "mutter",
+      "version": "48.7-0+deb13u1",
+      "upstream": "48.7",
+      "patch": "native/mutter-window-control/mutter-48.7.patch",
+      "dev_package": "libmutter-16-dev",
+      "copyright_package": "libmutter-16-0",
+      "version_suffix": "",
+      "requires": {"gnome-shell": "48.7-0+deb13u2", "libmutter-16-0": "48.7-0+deb13u1"},
+      "sources": [
+        {"asset": "mutter_48.7-0+deb13u1.dsc", "sha256": "65ccc1a12e1ebe34f17b1d8338ee7692a0b3fce58cce45a62c96e4dacb9223e2"},
+        {"asset": "mutter_48.7.orig.tar.xz", "sha256": "ec102aa3cbb0e39001206627aca3055314555f70609de5e6c2b7efcd1fa90f20"},
+        {"asset": "mutter_48.7-0+deb13u1.debian.tar.xz", "sha256": "0d39be3958b81b0832dc3eea40f5b3c3d8575cc17ecb8fb98e46bcbaf7b68952"}
+      ]
+    },
+    {
+      "distro": "debian",
+      "release": "13",
+      "desktop": "kde",
+      "image": "debian:trixie",
+      "source": "kwin",
+      "version": "4:6.3.6-1+deb13u1",
+      "upstream": "6.3.6",
+      "patch": "native/kwin-window-control/kwin-6.3.6.patch",
+      "dev_package": "kwin-dev",
+      "copyright_package": "libkwin6",
+      "version_suffix": "",
+      "requires": {"kwin-wayland": "4:6.3.6-1+deb13u1", "libkwin6": "4:6.3.6-1+deb13u1"},
+      "sources": [
+        {"asset": "kwin_6.3.6-1+deb13u1.dsc", "sha256": "d669483d24acc6f4ae93544dc008a864a47223e8278e72351c11c2714e370023"},
+        {"asset": "kwin_6.3.6.orig.tar.xz", "sha256": "27f2205f06d58f1d1f480d2a94ae24022c2f95b9c1fdc5a549f8e143713fce12"},
+        {"asset": "kwin_6.3.6.orig.tar.xz.asc", "sha256": "d5828ad8ac94bfdf10a7bc8e05a335064d3be3e548cf86fbcb89e645aa4b35eb"},
+        {"asset": "kwin_6.3.6-1+deb13u1.debian.tar.xz", "sha256": "90e678b292f0017a47362cb4876c99516d5e18148bcda728d68f773bfcac8e84"}
+      ]
+    },
+    {
+      "distro": "ubuntu",
+      "release": "25.04",
+      "desktop": "gnome",
+      "image": "ubuntu:25.04",
+      "source": "mutter",
+      "version": "48.1-1ubuntu3.1",
+      "upstream": "48.1",
+      "patch": "native/mutter-window-control/mutter-48.1.patch",
+      "dev_package": "libmutter-16-dev",
+      "copyright_package": "libmutter-16-0",
+      "version_suffix": "+ubuntu25.04",
+      "requires": {"gnome-shell": "48.0-1ubuntu1.3", "libmutter-16-0": "48.1-1ubuntu3.1"},
+      "sources": [
+        {"asset": "mutter_48.1-1ubuntu3.1.dsc", "sha256": "32b895a172d1b353e5edf9825fddbfa7323ce714a6e99a92aa12b865b5f1c237"},
+        {"asset": "mutter_48.1.orig.tar.xz", "sha256": "e9970b3d81c76aed1e91f3436a82e7b14c5e32cf55949b1c9a18d0f157bacafc"},
+        {"asset": "mutter_48.1-1ubuntu3.1.debian.tar.xz", "sha256": "268e427f9732d2f6f69cf2f5337a38ead1315cf25842fd60e62ae202b76d3e48"}
+      ]
+    },
+    {
+      "distro": "ubuntu",
+      "release": "25.04",
+      "desktop": "kde",
+      "image": "ubuntu:25.04",
+      "source": "kwin",
+      "version": "4:6.3.4-0ubuntu2",
+      "upstream": "6.3.4",
+      "patch": "native/kwin-window-control/kwin-6.3.4.patch",
+      "dev_package": "kwin-dev",
+      "copyright_package": "libkwin6",
+      "version_suffix": "+ubuntu25.04",
+      "requires": {"kwin-wayland": "4:6.3.4-0ubuntu2", "libkwin6": "4:6.3.4-0ubuntu2"},
+      "sources": [
+        {"asset": "kwin_6.3.4-0ubuntu2.dsc", "sha256": "24f9e6f9af74446c3f077826ccad1947f745d336a9a6cd7d33ee3a0abfca958d"},
+        {"asset": "kwin_6.3.4.orig.tar.xz", "sha256": "e74a61eccc5d3248dbd620b6c2c7b175013b15ff59e17af70f88aefc082445a5"},
+        {"asset": "kwin_6.3.4-0ubuntu2.debian.tar.xz", "sha256": "4e35cf63c895f20a81116ec32400b5b0ceef430ae159bdd738daf6be2e51ce4a"}
+      ]
+    }
+  ]
+}

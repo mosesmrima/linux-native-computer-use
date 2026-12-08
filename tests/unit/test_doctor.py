@@ -23,22 +23,50 @@ def test_session_types():
     assert x11.status == WARN and "Wayland" in x11.hint
 
 
+DEBIAN_AMD64 = doctor.cb.Host("debian", "13", "amd64")
+
+
 def test_compositor_versions():
     versions = {"gnome-shell": doctor.GNOME_SHELL, "libmutter-16-0": doctor.LIBMUTTER}
-    checks = doctor.check_compositor(versions.get)
-    assert checks[0].status == OK
+    checks = doctor.check_compositor(versions.get, DEBIAN_AMD64, doctor.cb.BUILTIN)
+    assert checks[0].status == OK and "debian-13-gnome-amd64 (qualified)" in checks[0].detail
     assert checks[-1].status == INFO  # patched package not installed
 
     versions["native-window-control-gnome"] = "0.1~experimental2"
-    checks = doctor.check_compositor(versions.get)
+    checks = doctor.check_compositor(versions.get, DEBIAN_AMD64, doctor.cb.BUILTIN)
     assert any(check.name == "package:gnome" and check.status == OK for check in checks)
 
-    old = doctor.check_compositor({"gnome-shell": "47.0", "libmutter-16-0": "47.0"}.get)
-    assert old[0].status == WARN
+    old = doctor.check_compositor({"gnome-shell": "47.0", "libmutter-16-0": "47.0"}.get, DEBIAN_AMD64,
+                                  doctor.cb.BUILTIN)
+    assert old[0].status == WARN and "libmutter-16-0 48.7-0+deb13u1" in old[0].hint
+
+
+def test_compositor_accepts_manifest_builds_for_other_hosts(tmp_path):
+    entry = {"id": "ubuntu-25.04-kde-arm64", "desktop": "kde", "distro": "ubuntu", "release": "25.04",
+             "arch": "arm64", "format": "deb", "tag": "compositor-v2", "asset": "k.deb", "sha256": "b" * 64,
+             "requires": {"kwin-wayland": "4:6.3.4-0ubuntu2", "libkwin6": "4:6.3.4-0ubuntu2"},
+             "sources": [{"asset": "kwin_6.3.4.orig.tar.xz", "sha256": "c" * 64}], "status": "experimental"}
+    builds = doctor.cb.parse_manifest({"schema": 1, "builds": [entry]})
+    host = doctor.cb.Host("ubuntu", "25.04", "arm64")
+    versions = {"kwin-wayland:arm64": "4:6.3.4-0ubuntu2", "libkwin6:arm64": "4:6.3.4-0ubuntu2",
+                "kwin-wayland": "4:6.3.4-0ubuntu2"}
+    checks = doctor.check_compositor(versions.get, host, builds)
+    assert checks[0].name == "kde" and checks[0].status == OK and "experimental" in checks[0].detail
+    elsewhere = doctor.check_compositor(versions.get, doctor.cb.Host("ubuntu", "24.04", "arm64"), builds)
+    assert elsewhere[0].status == WARN and "ubuntu 25.04 arm64 (experimental)" in elsewhere[0].hint
+    assert doctor.check_platform({"ID": "ubuntu", "VERSION_ID": "25.04"}, "aarch64", builds).status == OK
+
+
+def test_unreadable_manifest_is_reported(monkeypatch, tmp_path):
+    broken = tmp_path / "m.json"
+    broken.write_text("{")
+    monkeypatch.setenv(doctor.cb.ENV_MANIFEST, str(broken))
+    checks = doctor.check_compositor({}.get, DEBIAN_AMD64)
+    assert checks[0].name == "manifest" and checks[0].status == WARN
 
 
 def test_kde_detection():
-    checks = doctor.check_compositor({"kwin-wayland": "4:6.3.6-1+deb13u1"}.get)
+    checks = doctor.check_compositor({"kwin-wayland": "4:6.3.6-1+deb13u1"}.get, DEBIAN_AMD64, doctor.cb.BUILTIN)
     assert checks[0].name == "kde"
 
 

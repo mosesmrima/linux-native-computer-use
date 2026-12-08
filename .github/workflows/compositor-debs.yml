@@ -1,0 +1,87 @@
+name: Compositor packages
+# Builds the patched Mutter / KWin packages from each distro's own pinned source inside a clean
+# container: {Debian 13, Ubuntu 25.04} x {amd64, arm64} x {GNOME, KDE}. Outputs are workflow
+# artifacts only (package, exact source files, manifest fragment); the integrator publishes them as
+# compositor-vN release assets. Nothing here creates releases or needs write access.
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths:
+      - .github/workflows/compositor-debs.yml
+      - integrations/build-compositor-deb
+      - integrations/package-compositor
+      - integrations/window-control-session
+      - integrations/release/compositor-builds.json
+      - integrations/release/compositor_recipes.py
+      - desktop_control/compositor_builds.py
+      - native/mutter-window-control/**
+      - native/kwin-window-control/**
+
+permissions:
+  contents: read
+concurrency:
+  group: compositor-debs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.distro.name }} ${{ matrix.desktop }} ${{ matrix.arch.name }}
+    runs-on: ${{ matrix.arch.runner }}
+    timeout-minutes: 180
+    container:
+      image: ${{ matrix.distro.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        distro:
+          - { name: debian-13, image: "debian:trixie" }
+          - { name: ubuntu-25.04, image: "ubuntu:25.04" }
+        arch:
+          - { name: amd64, runner: ubuntu-24.04 }
+          - { name: arm64, runner: ubuntu-24.04-arm }
+        desktop: [gnome, kde]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build from pinned distro source
+        env:
+          DESKTOP: ${{ matrix.desktop }}
+        run: integrations/build-compositor-deb "$DESKTOP" "$GITHUB_WORKSPACE/out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compositor-${{ matrix.distro.name }}-${{ matrix.desktop }}-${{ matrix.arch.name }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
+
+  fragment:
+    # Merges whichever builds succeeded into one validated manifest fragment.
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: compositor-*
+          path: artifacts
+      - name: Merge fragments
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          fragments=(artifacts/*/fragment-*.json)
+          test "${#fragments[@]}" -gt 0 || { echo "No build produced a fragment" >&2; exit 1; }
+          python3 integrations/release/compositor_recipes.py merge "${fragments[@]}" > compositor-fragment.json
+          cat compositor-fragment.json
+          (cd artifacts && sha256sum ./*/*.deb ./*/sources/*)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compositor-manifest-fragment
+          path: compositor-fragment.json
+          if-no-files-found: error
+          retention-days: 30

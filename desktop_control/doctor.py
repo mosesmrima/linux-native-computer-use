@@ -16,8 +16,11 @@ from dataclasses import asdict, dataclass
 from functools import partial
 from pathlib import Path
 
+from . import compositor_builds as cb
+
 OK, WARN, FAIL, INFO = "ok", "warn", "fail", "info"
 SYMBOLS = {OK: "✓", WARN: "!", FAIL: "✗", INFO: "·"}
+# Versions of the qualified Debian 13 amd64 build; the manifest lists every build.
 GNOME_SHELL = "48.7-0+deb13u2"
 LIBMUTTER = "48.7-0+deb13u1"
 KWIN = "6.3.6"
@@ -55,16 +58,36 @@ def os_release(path: Path = Path("/etc/os-release")) -> dict[str, str]:
     return values
 
 
-def check_platform(release: dict[str, str] | None = None, machine: str | None = None) -> Check:
+MACHINES = {"x86_64": "amd64", "aarch64": "arm64"}
+
+
+def _builds() -> tuple[tuple[cb.Build, ...], Check | None]:
+    try:
+        return cb.available_builds(), None
+    except cb.ManifestError as error:
+        return cb.BUILTIN, Check("manifest", WARN, str(error), "Reinstall the package to restore the build list.")
+
+
+def _supported_hosts(builds: Iterable[cb.Build]) -> str:
+    hosts = sorted({f"{b.distro} {b.release} {b.arch}" + ("" if b.status == "qualified" else " (experimental)")
+                    for b in builds})
+    return ", ".join(hosts)
+
+
+def check_platform(release: dict[str, str] | None = None, machine: str | None = None,
+                   builds: tuple[cb.Build, ...] | None = None) -> Check:
     release = os_release() if release is None else release
     machine = machine or platform.machine()
+    builds = _builds()[0] if builds is None else builds
     name = release.get("PRETTY_NAME", "unknown Linux")
-    supported = release.get("ID") == "debian" and release.get("VERSION_ID") == "13" and machine == "x86_64"
-    if supported:
-        return Check("platform", OK, f"{name} on {machine}")
+    host = cb.host_identity(release, MACHINES.get(machine, machine))
+    matching = [b for b in builds if (b.distro, b.release, b.arch) == (host.distro, host.release, host.arch)]
+    if matching:
+        qualified = any(b.status == "qualified" for b in matching)
+        return Check("platform", OK, f"{name} on {machine}" + ("" if qualified else " (experimental compositor builds)"))
     return Check("platform", WARN, f"{name} on {machine}",
-                 "Prebuilt compositor packages target Debian 13 amd64. Agent commands and accessibility "
-                 "turns may still work on other GNOME/KDE desktops with AT-SPI.")
+                 f"Prebuilt compositor packages target {_supported_hosts(builds)}. Agent commands and "
+                 "accessibility turns may still work on other GNOME/KDE desktops with AT-SPI.")
 
 
 def check_session(env: dict[str, str] | None = None) -> Check:
@@ -192,19 +215,31 @@ def dpkg_version(package: str) -> str | None:
     return output.split(" ", 1)[1]
 
 
-def check_compositor(version_of: Callable[[str], str | None] = dpkg_version) -> list[Check]:
-    checks = []
+def _desktop_check(desktop: str, detail: str, builds: tuple[cb.Build, ...], host: cb.Host,
+                   version_of: Callable[[str], str | None]) -> Check:
+    match = cb.evaluate(builds, host, desktop, lambda package: cb.installed_version(package, host.arch, version_of))
+    if match.build is not None:
+        return Check(desktop, OK, f"{detail}: build {match.build.id} ({match.build.status})")
+    if not match.candidates:
+        return Check(desktop, WARN, detail, f"No compositor build for {host.distro} {host.release} {host.arch}. "
+                     f"Builds exist for {_supported_hosts(builds)}.")
+    needs = "; or ".join(cb.describe_requirements(build) for build in match.candidates)
+    return Check(desktop, WARN, detail, f"Compositor mode needs exactly {needs}.")
+
+
+def check_compositor(version_of: Callable[[str], str | None] = dpkg_version, host: cb.Host | None = None,
+                     builds: tuple[cb.Build, ...] | None = None) -> list[Check]:
+    checks: list[Check] = []
+    if builds is None:
+        builds, problem = _builds()
+        checks.extend([problem] if problem else [])
+    host = host or cb.host_identity(os_release(), cb.dpkg_architecture())
     shell, mutter = version_of("gnome-shell"), version_of("libmutter-16-0")
     if shell or mutter:
-        matched = shell == GNOME_SHELL and mutter == LIBMUTTER
-        checks.append(Check("gnome", OK if matched else WARN, f"gnome-shell {shell}, libmutter {mutter}",
-                            "" if matched else f"Compositor mode needs gnome-shell {GNOME_SHELL} and "
-                            f"libmutter-16-0 {LIBMUTTER}."))
+        checks.append(_desktop_check("gnome", f"gnome-shell {shell}, libmutter {mutter}", builds, host, version_of))
     kwin = version_of("kwin-wayland") or version_of("kwin-common")
     if kwin:
-        matched = kwin.startswith(KWIN)
-        checks.append(Check("kde", OK if matched else WARN, f"kwin {kwin}",
-                            "" if matched else f"Compositor mode needs KWin {KWIN}."))
+        checks.append(_desktop_check("kde", f"kwin {kwin}", builds, host, version_of))
     for desktop in ("gnome", "kde"):
         installed = version_of(f"native-window-control-{desktop}")
         if installed:
