@@ -53,17 +53,20 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24.13.1
           package-manager-cache: false
-      - name: Assemble, install offline and verify
+      - name: Assemble, scan, install offline and verify
         shell: bash
         run: |
           set -euo pipefail
           python3 integrations/release/prepare-inputs.py
           integrations/package-npm
           version=$(node -p "require('./integrations/npm/package.json').version")
+          # Same secret scan the publish workflow runs, so findings fail the PR, not the release.
+          integrations/release/scan "dist/linux-native-computer-use-$version.tgz"
           npm install --global --offline --ignore-scripts --no-audit --no-fund \
             --prefix "$RUNNER_TEMP/npm-test" --cache "$RUNNER_TEMP/empty-cache" \
             "$PWD/dist/linux-native-computer-use-$version.tgz"
