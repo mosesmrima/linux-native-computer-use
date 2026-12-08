@@ -55,3 +55,27 @@ def test_main_prints_json(monkeypatch, capsys):
     monkeypatch.setattr(window_cli, "active_sessions", lambda: ["c" * 16])
     assert window_cli.main(["sessions"]) == 0
     assert json.loads(capsys.readouterr().out) == {"sessions": ["c" * 16]}
+
+
+def test_apps_lists_installed_apps(monkeypatch):
+    from desktop_control import app_launcher
+
+    monkeypatch.setattr(app_launcher, "list_apps", lambda: [{"id": "a.desktop", "name": "A"}])
+    assert window_cli.execute(parse("apps")) == {"apps": [{"id": "a.desktop", "name": "A"}]}
+
+
+def test_open_runs_the_confirmed_launch_flow(monkeypatch):
+    from desktop_control import app_launcher
+
+    calls = []
+    monkeypatch.setattr(app_launcher, "open_app", lambda app_id, **options: calls.append((app_id, options)) or {})
+    window_cli.execute(parse("open", "org.gnome.Calculator.desktop", "--idle-minutes", "5"))
+    assert calls == [("org.gnome.Calculator.desktop",
+                      {"timeout": 600, "idle_minutes": 5.0, "accessibility": "vercel"})]
+
+
+def test_open_takes_exactly_one_app_id():
+    with pytest.raises(SystemExit):
+        parse("open", "a.desktop", "extra")
+    with pytest.raises(SessionError):
+        window_cli.execute(parse("open", "a.desktop", "--timeout", "0"))

@@ -112,5 +112,5 @@ def test_codex_rule_allows_only_window_subcommands(cli, tmp_path, monkeypatch):
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
     cli.codex_rule("install")
     text = (tmp_path / "rules/linux-window.rules").read_text()
-    assert '["select", "observe", "press", "set-text", "status", "release", "sessions"]' in text
+    assert '["select", "observe", "press", "set-text", "status", "release", "sessions", "apps", "open"]' in text
     assert '"launch"' not in text.split("not_match")[0]

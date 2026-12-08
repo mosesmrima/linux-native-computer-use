@@ -13,7 +13,7 @@ The `linux-window` command (installed by `linux-native-computer-use setup`) give
    ```sh
    linux-window select            # add --pid PID to offer only one app's windows
    ```
-   It blocks until the user picks a window (or cancels) and prints JSON with `session_id`, `title` and `application`. Never try to choose for the user. If you need an app that is not running, start it first (for example `gnome-calculator &`), wait a moment, then select.
+   It blocks until the user picks a window (or cancels) and prints JSON with `session_id`, `title` and `application`. Never try to choose for the user. If you need an app that is not running, open it with `linux-window open` (below).
 
 2. **Observe.** Read the controls and text:
    ```sh
@@ -35,6 +35,15 @@ The `linux-window` command (installed by `linux-native-computer-use setup`) give
    ```
 
 Other commands: `linux-window status`, `linux-window sessions`, `linux-window --help`. Call it as plain `linux-window` (or `~/.local/bin/linux-window`) without environment-variable prefixes or redirections, so harness allow-rules match. With several sessions, pass `--session ID` or set `LINUX_WINDOW_SESSION`.
+
+## Opening an app
+
+```sh
+linux-window apps                               # JSON {"apps": [{"id", "name"}]} of installed apps
+linux-window open org.gnome.Calculator.desktop  # takes the same options as select
+```
+
+`open` takes only an `id` from `apps` (no paths, files, URLs or arguments). Tell the user first: a dialog asks them to allow it (Deny, closing or 60 s without an answer refuses), the app starts with no files, and the chooser then offers only that app's windows. It prints the `select` JSON plus `opened` (`id`, `name`, `pid`). If the user declines, do not retry unasked.
 
 ## Rules
 

@@ -58,6 +58,10 @@ Handles are single-use, so the agent must run `observe` again after each action.
 
 Sessions belong to your user account, not to one agent: any program running as you can use an active session, just as it could use your desktop directly. Release sessions when you're done; idle ones end after 30 minutes. Several agents can each hold their own window at the same time. Each window accepts one controller. Pass `--session ID` or set `LINUX_WINDOW_SESSION` when more than one session is active.
 
+### Opening apps
+
+`linux-window` never runs a command the agent names. `linux-window apps` lists installed desktop apps (hidden, no-display and terminal apps are left out). `linux-window open APP_ID` shows a dialog, "Claude Code wants to open Calculator. Allow?". Deny is the default, and closing it or waiting 60 seconds also refuses. Only after you click **Allow** does the app start, with no files or arguments, and the chooser then offers only that app's windows. You still pick the window.
+
 ## Ending access
 
 Any of these ends access immediately. The next command reports it.
