@@ -38,8 +38,8 @@
 -    const bool success = glGetError() == GL_NO_ERROR && pixmap && !pixmap->isDiscarded() &&
 -        pixmap->buffer() == surface->buffer() && pixmap->texture()->isValid();
 +    // KWin 6.6 keeps the imported buffer and texture on the surface item.
-+    const auto *texture = item->texture();
-+    const bool success = glGetError() == GL_NO_ERROR && texture && texture->isValid() &&
++    const auto *surfaceTexture = item->texture();
++    const bool success = glGetError() == GL_NO_ERROR && surfaceTexture && surfaceTexture->isValid() &&
 +        item->buffer() == surface->buffer();
      renderer->endFrame();
      return success ? pixels : QImage();
