@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
+### Added
+- `linux-native-computer-use compositor list|download|install`. Compositor packages and their GPL sources are GitHub Release assets (`compositor-vN`), selected for this distro and architecture from `integrations/release/compositor-manifest.json` and SHA-256-verified before use. The publish workflow refuses to release npm until those assets verify.
+- **arm64 (aarch64) support for agent commands.** `setup` downloads the matching agent-desktop build, pinned by SHA-256. `doctor` reports the architecture and available compositor builds.
+- Containerized compositor build workflow for Debian 13 arm64 and Ubuntu 25.04 amd64/arm64, with patch ports for Mutter 48.1 and KWin 6.3.4. These builds are experimental and not yet published as release assets.
+- Wayland end-to-end test (`tests/e2e_wayland.sh`, nested GNOME session), plus a non-blocking CI job. Fixed Wayland screenshot cropping for padded row strides.
+- `docs/upstream/`: a design for a desktop-neutral window-control portal, draft merge requests for Mutter, KWin and xdg-desktop-portal, and our patches as reviewable series. Nothing has been submitted yet.
+
+### Changed
+- The npm package dropped from about 34 MB to 3.9 MB: compositor packages and Debian sources are no longer bundled.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
