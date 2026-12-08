@@ -28,7 +28,7 @@ Codex runs shell commands in a sandbox that blocks every Unix socket, including 
 linux-native-computer-use skills install --codex-rule
 ```
 
-This writes `~/.codex/rules/linux-window.rules`, an exec-policy `prefix_rule` that allows only the window subcommands (`select`, `observe`, `press`, `set-text`, `status`, `release`, `sessions`) of `linux-window` or `~/.local/bin/linux-window`. The `linux-window` name cannot launch programs or start Codex turns. The window chooser still asks you every time. Remove it with `skills uninstall --codex-rule`. Without the rule, Codex in on-request approval mode can still ask you to approve each unsandboxed `linux-window` call. Other harnesses with optional sandboxes, such as Claude Code's sandbox mode, need the same exception.
+This writes `~/.codex/rules/linux-window.rules`, an exec-policy `prefix_rule` that allows only the window subcommands (`select`, `observe`, `press`, `set-text`, the element actions `click`, `toggle`, `check`, `uncheck`, `select-option`, `expand`, `collapse`, `scroll`, `set-value`, `clear`, plus `key`, `wait`, `status`, `release`, `sessions`) of `linux-window` or `~/.local/bin/linux-window`. The `linux-window` name cannot launch programs or start Codex turns. The window chooser still asks you every time. Remove it with `skills uninstall --codex-rule`. Without the rule, Codex in on-request approval mode can still ask you to approve each unsandboxed `linux-window` call. Other harnesses with optional sandboxes, such as Claude Code's sandbox mode, need the same exception.
 
 ### Install through a harness's plugin system instead
 
@@ -48,13 +48,17 @@ linux-window select [--pid PID]      # a native chooser opens; you pick the wind
 linux-window observe                 # JSON: controls, text, button/editable handles
 linux-window press HANDLE
 linux-window set-text HANDLE 'value' # or: printf '%s' "$v" | linux-window set-text HANDLE -
+linux-window toggle|check|uncheck|click|expand|collapse|clear HANDLE
+linux-window select-option HANDLE 'Blue' | set-value HANDLE 40 | scroll HANDLE --direction down
+linux-window key escape              # only while the selected window is the active one
+linux-window wait --surface dialog | --text 'Saved'   # bounded, at most 30 s
 linux-window status | sessions
 linux-window release
 ```
 
 `select` starts a small background process that holds the grant for that one window. Later commands talk to it over a private Unix socket in `$XDG_RUNTIME_DIR` (mode 0700, same-user peers only). Every command prints JSON on stdout. Errors go to stderr with exit status 1.
 
-Handles are single-use, so the agent must run `observe` again after each action. Password fields are never exposed.
+Handles are single-use, so the agent must run `observe` again after each action. Each actionable element lists the commands it accepts in `actions`. `observe` also includes the application's own open dialogs, alerts and menus for the selected window (rows with `surface`), but never its other ordinary windows. Everything is semantic and headless: an action that would need focus, a raised window or the real pointer is refused with `POLICY_DENIED`, and `key` is refused unless the selected window (or its dialog) is already the active window. Password fields are never exposed.
 
 Sessions belong to your user account, not to one agent: any program running as you can use an active session, just as it could use your desktop directly. Release sessions when you're done; idle ones end after 30 minutes. Several agents can each hold their own window at the same time. Each window accepts one controller. Pass `--session ID` or set `LINUX_WINDOW_SESSION` when more than one session is active.
 
