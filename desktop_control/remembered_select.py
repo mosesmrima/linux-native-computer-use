@@ -57,6 +57,20 @@ def _matching(records: Sequence[grant_store.GrantRecord], candidates: Sequence[C
     return found
 
 
+def _records_for_pid(store: Any) -> tuple[grant_store.GrantRecord, ...]:
+    try:
+        return store.load()
+    except SessionError:
+        return ()  # an unreadable store must not block the chooser; select --app reports it
+
+
+def _remember_days(store: Any) -> int | None:
+    try:
+        return store.remember_days()
+    except SessionError:
+        return None  # hide the switch: a choice could not be stored anyway
+
+
 def pick_window(pid: int | None, app: str | None, *, timeout: float, store: Any = grant_store,
                 windows: Callable[[int | None], Sequence[Candidate]] | None = None,
                 chooser: Callable[[int | None, float, int], Choice] | None = None,
@@ -64,7 +78,7 @@ def pick_window(pid: int | None, app: str | None, *, timeout: float, store: Any 
     if windows is None or chooser is None:
         from .window_picker import choose_window_remember, list_windows
         windows, chooser = windows or list_windows, chooser or choose_window_remember
-    records = store.find(app) if app else store.load() if pid is not None else ()
+    records = store.find(app) if app else _records_for_pid(store) if pid is not None else ()
     if app and not records:
         raise SessionError(f"{app} is not a remembered app. Run select without --app; the operator can turn on "
                            "'Remember this app' in the chooser. List remembered apps with: grants")
@@ -78,7 +92,7 @@ def pick_window(pid: int | None, app: str | None, *, timeout: float, store: Any 
         owners = {candidate.owner for candidate, _ in matches}
         if pid is None and len(owners) == 1:
             pid = owners.pop()
-    choice = chooser(pid, timeout, store.remember_days())
+    choice = chooser(pid, timeout, _remember_days(store))
     if not choice.remember:
         return Pick(choice.owner, choice.ref)
     try:

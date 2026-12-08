@@ -35,7 +35,13 @@ MAX_REMEMBER_DAYS = 365
 STORE_LIMIT = 1 << 20
 VERSION = 1
 DESKTOP_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,254}")
-INTERPRETER = re.compile(r"(python|perl|ruby|node|nodejs|gjs|java|sh|bash|dash|zsh|lua|php|tclsh|wish)[0-9.]*")
+LOCK_SECONDS = 5.0
+# Shared runtimes: many apps run the same executable, so the app file (script, module, bundle) is
+# part of the identity. /usr/bin/gjs resolves to gjs-console; system Electron serves many apps.
+INTERPRETER = re.compile(r"(python|pypy|perl|ruby|node|nodejs|gjs|gjs-console|java|sh|bash|dash|zsh|ksh|mksh|fish"
+                         r"|tcsh|csh|lua|luajit|php|tclsh|wish|electron|mono|mono-sgen|dotnet)[0-9.]*")
+# Interpreters whose -m takes a module *file* rather than a module name.
+MODULE_FILE_INTERPRETERS = re.compile(r"gjs(-console)?")
 _STR_FIELDS = ("app", "exe", "name")
 _OPTIONAL_STR_FIELDS = ("script", "app_id", "restore_token")
 
@@ -94,14 +100,17 @@ def identity_for_pid(pid: int, *, proc: Path = Path("/proc")) -> AppIdentity:
         raise SessionError("The application's executable was replaced since it started; restart it to remember it")
     script = None
     if INTERPRETER.fullmatch(Path(exe).name):
-        script = _script_argument([arg.decode(errors="surrogateescape") for arg in argv[1:] if arg], base)
+        arguments = [arg.decode(errors="surrogateescape") for arg in argv[1:] if arg]
+        script = _script_argument(arguments, base, module_file=bool(MODULE_FILE_INTERPRETERS.fullmatch(Path(exe).name)))
         if script is None:
             raise SessionError(f"{Path(exe).name} is an interpreter and no script file identifies the app")
     return AppIdentity(exe=exe, script=script, app_id=_desktop_id(base))
 
 
-def _script_argument(arguments: list[str], base: Path) -> str | None:
+def _script_argument(arguments: list[str], base: Path, *, module_file: bool = False) -> str | None:
     for argument in arguments:
+        if argument == "-m" and module_file:
+            continue  # gjs -m FILE: the next argument is the app's module file
         if argument in ("-c", "-m", "-e", "--eval"):
             return None  # inline code or a module name, not a file we can bind to
         if argument.startswith("-"):
@@ -134,7 +143,9 @@ def _desktop_id(base: Path) -> str | None:
 
 def store_path(env: dict[str, str] | None = None) -> Path:
     env = os.environ if env is None else env
-    base = Path(env.get("XDG_CONFIG_HOME") or Path(env.get("HOME") or Path.home()) / ".config")
+    configured = env.get("XDG_CONFIG_HOME") or ""
+    # The XDG spec says relative values are invalid; they would resolve against the daemon's cwd.
+    base = Path(configured) if os.path.isabs(configured) else Path(env.get("HOME") or Path.home()) / ".config"
     return base / "native-linux-computer-use" / "grants.json"
 
 
@@ -226,10 +237,22 @@ def _locked(path: Path) -> Iterator[None]:
     _private_dir(path, create=True)
     directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        fcntl.flock(directory, fcntl.LOCK_EX)
+        _acquire(directory, path)
         yield
     finally:
         os.close(directory)
+
+
+def _acquire(directory: int, path: Path) -> None:
+    deadline = time.monotonic() + LOCK_SECONDS
+    while True:
+        try:
+            fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                raise SessionError(f"{path.parent} is busy (another process holds its lock); try again") from None
+            time.sleep(0.05)
 
 
 def _remember_days_of(data: dict[str, Any]) -> int:

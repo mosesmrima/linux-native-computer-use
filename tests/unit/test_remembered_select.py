@@ -129,3 +129,32 @@ def test_plain_select_never_reads_records():
     choice = Choice(owner=20, ref="edit-ref", name="Text Editor", remember=False)
     pick, _ = run(None, None, Exploding(record(EDIT)), [Candidate(20, "edit-ref", "Text Editor")], choice)
     assert pick.remembered_app is None
+
+
+class Broken(Store):
+    def load(self):
+        raise SessionError("grants.json is not valid JSON")
+
+    def find(self, query):
+        return self.load()
+
+    def remember_days(self):
+        return self.load()
+
+
+def test_unreadable_store_does_not_block_plain_select():
+    choice = Choice(owner=20, ref="edit-ref", name="Text Editor", remember=False)
+    pick, shown = run(None, None, Broken(), [Candidate(20, "edit-ref", "Text Editor")], choice)
+    assert shown == [(None, None)]  # the chooser opens without the remember switch
+    assert pick.ref == "edit-ref"
+
+
+def test_unreadable_store_with_pid_opens_the_chooser():
+    choice = Choice(owner=20, ref="edit-ref", name="Text Editor", remember=False)
+    pick, shown = run(20, None, Broken(), [Candidate(20, "edit-ref", "Text Editor")], choice)
+    assert shown == [(20, None)] and pick.remembered_app is None
+
+
+def test_unreadable_store_with_app_is_an_error():
+    with pytest.raises(SessionError, match="not valid JSON"):
+        run(None, "gedit", Broken(), [Candidate(20, "edit-ref", "Text Editor")])

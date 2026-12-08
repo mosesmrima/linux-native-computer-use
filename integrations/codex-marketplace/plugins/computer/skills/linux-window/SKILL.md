@@ -40,7 +40,7 @@ Other commands: `linux-window status`, `linux-window sessions`, `linux-window --
 
 The chooser has a **Remember this app** switch that only the user can turn on. For a remembered app, select its window without the chooser:
 ```sh
-linux-window select --app org.gnome.Calculator   # or the executable name/path; --pid PID works too
+linux-window select --app gnome-calculator   # a name from `linux-window grants`; --pid PID works too
 ```
 This skips the chooser only when exactly one window of that app is open; otherwise the chooser opens as usual. The user still gets the notification with Stop, and idle timeout and release still apply. The JSON says `"chooser": false` and `remembered_app` when it was skipped. `linux-window grants` lists remembered apps (with expiry); `linux-window grants --revoke APP` forgets one. You cannot add one: ask the user to turn on the switch in the chooser.
 

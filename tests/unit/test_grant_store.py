@@ -228,3 +228,51 @@ def test_live_process_identity_reads_proc():
         assert "interpreter" in str(error)
     else:
         assert Path(identity.exe).name.startswith("python")
+
+
+def test_gjs_apps_bind_to_their_module_file(tmp_path):
+    # /usr/bin/gjs resolves to gjs-console; without the script every GJS app would share one identity.
+    module = tmp_path / "org.gnome.Weather"
+    module.write_text("// app")
+    proc = fake_proc(tmp_path, 5, "/usr/bin/gjs-console", ["/usr/bin/gjs", "-m", str(module)])
+    assert gs.identity_for_pid(5, proc=proc).script == str(module)
+
+
+def test_python_module_flag_still_refuses(tmp_path):
+    module = tmp_path / "pkg.py"
+    module.write_text("")
+    proc = fake_proc(tmp_path, 5, "/usr/bin/python3.13", ["python3", "-m", str(module)])
+    with pytest.raises(SessionError, match="interpreter"):
+        gs.identity_for_pid(5, proc=proc)
+
+
+@pytest.mark.parametrize("exe", ["/usr/lib/electron/electron", "/usr/lib/electron33/electron33",
+                                 "/usr/bin/mono-sgen", "/usr/lib/dotnet/dotnet", "/usr/bin/fish"])
+def test_shared_runtimes_need_an_app_file(tmp_path, exe):
+    proc = fake_proc(tmp_path, 6, exe, [exe, "--no-sandbox"])
+    with pytest.raises(SessionError, match="interpreter"):
+        gs.identity_for_pid(6, proc=proc)
+    bundle = tmp_path / "app.asar"
+    bundle.write_text("")
+    proc = fake_proc(tmp_path / "b", 6, exe, [exe, str(bundle)])
+    assert gs.identity_for_pid(6, proc=proc).script == str(bundle)
+
+
+def test_relative_xdg_config_home_is_ignored(tmp_path):
+    # The XDG spec says relative values are invalid; they would resolve against the daemon's cwd.
+    expected = tmp_path / ".config/native-linux-computer-use/grants.json"
+    assert gs.store_path({"XDG_CONFIG_HOME": "rel", "HOME": str(tmp_path)}) == expected
+
+
+def test_held_lock_times_out_instead_of_hanging(env, monkeypatch):
+    import fcntl
+
+    gs.remember(calc(), "Calculator", env=env, now=NOW)
+    monkeypatch.setattr(gs, "LOCK_SECONDS", 0.2)
+    holder = os.open(gs.store_path(env).parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        with pytest.raises(SessionError, match="busy"):
+            gs.remember(calc(), "Calculator", env=env, now=NOW)
+    finally:
+        os.close(holder)
