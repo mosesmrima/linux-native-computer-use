@@ -5,7 +5,7 @@ Subcommands (run inside the build container):
   env --desktop D               shell assignments describing this distro's recipe
   verify-sources --desktop D DIR  every pinned source file present with its sha256, nothing else
   fragment --desktop D --arch A --deb FILE   manifest fragment (SHARED CONTRACT, status experimental)
-  merge FILE...                 combine fragments into one validated list
+  merge [--manifest M] FILE...  combine fragments into one validated list, minus builds M lists
 """
 
 from __future__ import annotations
@@ -21,7 +21,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from desktop_control.compositor_builds import PENDING_TAG, ManifestError, parse_builds  # noqa: E402
+from desktop_control.compositor_builds import (  # noqa: E402
+    PENDING_TAG, ManifestError, load_manifest, parse_builds, release_asset_name)
 
 RECIPES = ROOT / "integrations/release/compositor-builds.json"
 COMPONENT = {"gnome": "mutter", "kde": "kwin"}
@@ -52,6 +53,10 @@ class Recipe:
 
     def deb_name(self, arch: str) -> str:
         return f"{self.package}_{self.package_version}_{arch}.deb"
+
+    def asset_name(self, arch: str) -> str:
+        """The release asset name (GitHub turns "~" into "."); CI uploads the package under it."""
+        return release_asset_name(self.deb_name(arch))
 
     def depends(self, extra: tuple[str, ...]) -> str:
         return ", ".join([*(f"{name} (= {version})" for name, version in self.requires), *extra])
@@ -115,8 +120,8 @@ def verify_sources(recipe: Recipe, directory: Path) -> list[Path]:
 
 
 def fragment(recipe: Recipe, arch: str, deb: Path) -> list[dict[str, object]]:
-    if deb.name != recipe.deb_name(arch):
-        raise ValueError(f"{deb.name} is not the expected {recipe.deb_name(arch)}")
+    if deb.name != recipe.asset_name(arch):
+        raise ValueError(f"{deb.name} is not the expected release asset {recipe.asset_name(arch)}")
     entry = {"id": recipe.build_id(arch), "desktop": recipe.desktop, "distro": recipe.distro,
              "release": recipe.release, "arch": arch, "format": "deb", "tag": PENDING_TAG,
              "asset": deb.name, "sha256": sha256(deb), "requires": dict(recipe.requires),
@@ -126,8 +131,18 @@ def fragment(recipe: Recipe, arch: str, deb: Path) -> list[dict[str, object]]:
     return [entry]
 
 
-def merge(fragments: list[list[Mapping[str, object]]]) -> list[Mapping[str, object]]:
-    merged = sorted((entry for items in fragments for entry in items), key=lambda entry: str(entry["id"]))
+def merge(fragments: list[list[Mapping[str, object]]], manifest: Path | None = None) -> list[Mapping[str, object]]:
+    """Combine fragments; with `manifest`, drop rebuilds of builds it already lists.
+
+    A rebuild has the same id and file name as the published build but different bytes, so it must
+    never replace a published (possibly qualified) asset.
+    """
+    known = {build.id for build in load_manifest(manifest)} if manifest else set()
+    entries = (entry for items in fragments for entry in items)
+    kept = [entry for entry in entries if str(entry["id"]) not in known]
+    for build_id in sorted({str(entry["id"]) for items in fragments for entry in items} & known):
+        print(f"compositor_recipes: skipping {build_id}: already published in {manifest}", file=sys.stderr)
+    merged = sorted(kept, key=lambda entry: str(entry["id"]))
     parse_builds(merged, pending=True)
     return merged
 
@@ -145,11 +160,13 @@ def main(argv: list[str] | None = None) -> int:
     frag.add_argument("--arch", choices=("amd64", "arm64"), required=True)
     frag.add_argument("--deb", type=Path, required=True)
     combine = commands.add_parser("merge")
+    combine.add_argument("--manifest", type=Path, help="drop builds this published manifest already lists")
     combine.add_argument("files", type=Path, nargs="+")
     args = parser.parse_args(argv)
     try:
         if args.command == "merge":
-            print(json.dumps(merge([json.loads(path.read_text()) for path in args.files]), indent=2))
+            fragments = [json.loads(path.read_text()) for path in args.files]
+            print(json.dumps(merge(fragments, args.manifest), indent=2))
             return 0
         recipe = host_recipe(args.desktop)
         if args.command == "env":

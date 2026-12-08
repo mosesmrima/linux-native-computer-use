@@ -76,7 +76,9 @@ jobs:
           shopt -s nullglob
           fragments=(artifacts/*/fragment-*.json)
           test "${#fragments[@]}" -gt 0 || { echo "No build produced a fragment" >&2; exit 1; }
-          python3 integrations/release/compositor_recipes.py merge "${fragments[@]}" > compositor-fragment.json
+          # Rebuilds of published builds (same id and file name, different bytes) are dropped here.
+          python3 integrations/release/compositor_recipes.py merge \
+            --manifest integrations/release/compositor-manifest.json "${fragments[@]}" > compositor-fragment.json
           cat compositor-fragment.json
           (cd artifacts && sha256sum ./*/*.deb ./*/sources/*)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

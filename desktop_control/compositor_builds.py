@@ -25,7 +25,9 @@ STATUSES = ("qualified", "experimental")
 PENDING_TAG = "compositor-vPENDING"
 _TAG = re.compile(r"compositor-v[1-9][0-9]*")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
-_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~-]*")
+# GitHub renames release assets with other characters (e.g. "~" becomes "."), so every asset name
+# in the manifest must already be the exact name GitHub serves.
+_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 
 VersionOf = Callable[[str], "str | None"]
 
@@ -69,6 +71,11 @@ class Match:
 
     build: "Build | Identity | None"
     candidates: "tuple[Build | Identity, ...]"
+
+
+def release_asset_name(name: str) -> str:
+    """The name GitHub serves for an uploaded file: Debian's "~" becomes "."."""
+    return name.replace("~", ".")
 
 
 def _require(condition: bool, message: str) -> None:
@@ -137,7 +144,21 @@ def parse_builds(items: object, *, pending: bool = False) -> tuple[Build, ...]:
     builds = tuple(parse_build(item, pending=pending) for item in items)  # type: ignore[union-attr]
     ids = [build.id for build in builds]
     _require(len(ids) == len(set(ids)), "build ids must be unique")
+    _check_release_assets(builds)
     return builds
+
+
+def _check_release_assets(builds: tuple[Build, ...]) -> None:
+    """Within one release tag a file name means one file: packages are unique, shared sources agree."""
+    packages = [(build.tag, build.asset) for build in builds]
+    _require(len(packages) == len(set(packages)), "two builds publish the same package asset under one tag")
+    digests: dict[tuple[str, str], str] = {}
+    for build in builds:
+        for source in build.sources:
+            key = (build.tag, source.asset)
+            _require(key not in set(packages), f"source {source.asset!r} reuses a package asset name")
+            _require(digests.setdefault(key, source.sha256) == source.sha256,
+                     f"source {source.asset!r} has two different sha256 values under {build.tag}")
 
 
 def parse_manifest(data: object) -> tuple[Build, ...]:
@@ -255,14 +276,14 @@ def _qualified(desktop: str, asset: str, sha256: str, requires: tuple[tuple[str,
 
 # Used only when no manifest file is shipped next to the code; mirrors compositor-manifest.json.
 BUILTIN: tuple[Build, ...] = (
-    _qualified("gnome", "native-window-control-gnome_0.1~experimental2_amd64.deb",
+    _qualified("gnome", "native-window-control-gnome_0.1.experimental2_amd64.deb",
                "9e0b85f3b0beead9999b55ef16aa38c46f47ca634440ff6deb2027f3bf8e8d68",
                (("gnome-shell", "48.7-0+deb13u2"), ("libmutter-16-0", "48.7-0+deb13u1")),
                (("mutter_48.7-0+deb13u1.dsc", "65ccc1a12e1ebe34f17b1d8338ee7692a0b3fce58cce45a62c96e4dacb9223e2"),
                 ("mutter_48.7.orig.tar.xz", "ec102aa3cbb0e39001206627aca3055314555f70609de5e6c2b7efcd1fa90f20"),
                 ("mutter_48.7-0+deb13u1.debian.tar.xz",
                  "0d39be3958b81b0832dc3eea40f5b3c3d8575cc17ecb8fb98e46bcbaf7b68952"))),
-    _qualified("kde", "native-window-control-kde_0.1~experimental2_amd64.deb",
+    _qualified("kde", "native-window-control-kde_0.1.experimental2_amd64.deb",
                "f484bf3937ffb79532631eda2c957b0accc7fae0612046e8356a715125e408fe",
                (("kwin-wayland", "4:6.3.6-1+deb13u1"), ("libkwin6", "4:6.3.6-1+deb13u1")),
                (("kwin_6.3.6-1+deb13u1.dsc", "d669483d24acc6f4ae93544dc008a864a47223e8278e72351c11c2714e370023"),

@@ -42,6 +42,12 @@ def test_parse_manifest_returns_immutable_builds():
     manifest(entry(asset="../evil.deb")),
     manifest(entry(sources=[{"asset": "a/b", "sha256": SHA}])),
     manifest(entry(), entry()),
+    manifest(entry(asset="native-window-control-gnome_0.1~experimental2_arm64.deb")),
+    manifest(entry(sources=[{"asset": "mutter_48.1~rc1.orig.tar.xz", "sha256": SHA}])),
+    manifest(entry(), entry(id="ubuntu-25.04-kde-arm64", desktop="kde")),
+    manifest(entry(sources=[{"asset": "x.deb", "sha256": SHA}])),
+    manifest(entry(), entry(id="ubuntu-25.04-gnome-amd64", arch="amd64", asset="y.deb",
+                            sources=[{"asset": "mutter_48.1.orig.tar.xz", "sha256": "b" * 64}])),
 ])
 def test_parse_manifest_rejects_invalid(bad):
     with pytest.raises(cb.ManifestError):
@@ -76,8 +82,8 @@ def test_repository_manifest_lists_the_qualified_debian_builds():
     builds = cb.load_manifest(ROOT / "integrations/release/compositor-manifest.json")
     qualified = {build.id for build in builds if build.status == "qualified"}
     assert qualified == {"debian-13-gnome-amd64", "debian-13-kde-amd64"}
-    digests = dict(line.split()[::-1] for line in
-                   (ROOT / "integrations/release/native-packages.sha256").read_text().splitlines())
+    digests = {cb.release_asset_name(name): digest for digest, name in
+               (line.split() for line in (ROOT / "integrations/release/native-packages.sha256").read_text().splitlines())}
     sources = dict(line.split()[::-1] for line in
                    (ROOT / "integrations/release/debian-sources.sha256").read_text().splitlines())
     for build in builds:
@@ -115,3 +121,15 @@ def test_installed_version_prefers_arch_qualified_query():
 
     assert cb.installed_version("libmutter-16-0", "arm64", query) == "1.0"
     assert calls == ["libmutter-16-0:arm64", "libmutter-16-0"]
+
+
+def test_release_asset_name_matches_what_github_serves():
+    assert cb.release_asset_name("native-window-control-gnome_0.1~experimental2_amd64.deb") == (
+        "native-window-control-gnome_0.1.experimental2_amd64.deb")
+    assert cb.release_asset_name("mutter_48.7-0+deb13u1.dsc") == "mutter_48.7-0+deb13u1.dsc"
+
+
+def test_same_asset_may_repeat_across_tags_and_shared_sources_within_a_tag():
+    arm = entry()
+    amd = entry(id="ubuntu-25.04-gnome-amd64", arch="amd64", asset="y.deb")
+    assert len(cb.parse_builds([arm, amd])) == 2

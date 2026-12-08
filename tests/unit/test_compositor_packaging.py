@@ -32,6 +32,7 @@ def test_debian_recipes_match_the_pinned_debian_sources_and_qualified_names():
         recipe = recipes.find_recipe("debian", "13", desktop)
         assert all(pinned[name] == digest for name, digest in recipe.sources)
         assert recipe.deb_name("amd64") == f"native-window-control-{desktop}_0.1~experimental2_amd64.deb"
+        assert recipe.asset_name("amd64") == f"native-window-control-{desktop}_0.1.experimental2_amd64.deb"
 
 
 def test_control_reproduces_the_qualified_debian_depends():
@@ -89,20 +90,40 @@ def test_verify_sources_requires_exact_set_and_digests(tmp_path):
 
 def test_fragment_and_merge_follow_the_shared_contract(tmp_path):
     recipe = recipes.find_recipe("ubuntu", "25.04", "kde")
-    deb = tmp_path / recipe.deb_name("arm64")
+    deb = tmp_path / recipe.asset_name("arm64")
     deb.write_bytes(b"deb")
     entry, = recipes.fragment(recipe, "arm64", deb)
+    assert entry["asset"] == "native-window-control-kde_0.1.experimental2+ubuntu25.04_arm64.deb"
     assert entry["id"] == "ubuntu-25.04-kde-arm64" and entry["tag"] == "compositor-vPENDING"
     assert entry["status"] == "experimental" and entry["requires"] == {"kwin-wayland": "4:6.3.4-0ubuntu2",
                                                                       "libkwin6": "4:6.3.4-0ubuntu2"}
     with pytest.raises(ValueError):
         recipes.fragment(recipe, "amd64", deb)
     other = recipes.fragment(recipes.find_recipe("debian", "13", "kde"), "arm64",
-                             _touch(tmp_path / "native-window-control-kde_0.1~experimental2_arm64.deb"))
+                             _touch(tmp_path / "native-window-control-kde_0.1.experimental2_arm64.deb"))
     merged = recipes.merge([other, [entry]])
     assert [item["id"] for item in merged] == ["debian-13-kde-arm64", "ubuntu-25.04-kde-arm64"]
     with pytest.raises(ValueError):
         recipes.merge([[entry], [entry]])
+    with pytest.raises(ValueError):
+        recipes.fragment(recipe, "arm64", _touch(tmp_path / recipe.deb_name("arm64")))
+
+
+def test_merge_drops_rebuilds_of_builds_already_in_the_manifest(tmp_path):
+    rebuild = recipes.fragment(recipes.find_recipe("debian", "13", "gnome"), "amd64",
+                               _touch(tmp_path / "native-window-control-gnome_0.1.experimental2_amd64.deb"))
+    arm = recipes.fragment(recipes.find_recipe("debian", "13", "gnome"), "arm64",
+                           _touch(tmp_path / "native-window-control-gnome_0.1.experimental2_arm64.deb"))
+    manifest = ROOT / "integrations/release/compositor-manifest.json"
+    merged = recipes.merge([rebuild, arm], manifest=manifest)
+    assert [item["id"] for item in merged] == ["debian-13-gnome-arm64"]
+    assert recipes.main(["merge", "--manifest", str(manifest), str(_json(tmp_path / "a.json", rebuild)),
+                         str(_json(tmp_path / "b.json", arm))]) == 0
+
+
+def _json(path, data):
+    path.write_text(json.dumps(data))
+    return path
 
 
 def _touch(path):
@@ -133,3 +154,7 @@ def test_build_produces_an_arm64_package_with_identity(tmp_path, desktop):
     doc = extracted / "usr/share/doc" / f"native-window-control-{desktop}"
     assert json.loads((doc / "build.json").read_text())["id"] == f"ubuntu-25.04-{desktop}-arm64"
     assert (doc / Path(recipe.patch).name).is_file()
+    assert (doc / "build-source/build-compositor-deb").is_file()
+    assert (doc / "build-source/compositor-builds.json").is_file()
+    modes = [line.split()[0] for line in listing.splitlines()]
+    assert not [mode for mode in modes if mode[5] == "w" or mode[8] == "w"], listing

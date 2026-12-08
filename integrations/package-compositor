@@ -70,6 +70,10 @@ def stage_docs(recipe: Recipe, tree: Path, stock_copyright: Path, native: Path) 
     copy(patch, doc / patch.name)
     copy(ROOT / "native/gtk-window-identity/gtk-4.18.6.patch", doc / "gtk-4.18.6.patch")
     copy(ROOT / "native/gtk-window-identity/README.md", doc / "gtk-window-identity.md")
+    # The scripts that control compilation, for complete corresponding source (GPL-2.0+ section 3).
+    for script in ("integrations/build-compositor-deb", "integrations/package-compositor",
+                   "integrations/release/compositor-builds.json", "integrations/release/compositor_recipes.py"):
+        copy(ROOT / script, doc / "build-source" / Path(script).name)
     if recipe.desktop == "gnome":
         copy(native / "WindowTrial-1.0.gir", doc / "WindowTrial-1.0.gir")
     else:
@@ -89,6 +93,16 @@ def stage_libraries(desktop: str, private: Path, tree: Path, built: Path, typeli
         copy(built / "lib/libkwin.so.6", private / "libkwin.so.6")
         plugin = Path("plugins/kwin/plugins/windowcontroltrial.so")
         copy(built / plugin, private / plugin)
+
+
+def normalize_modes(tree: Path) -> None:
+    """Debian modes regardless of the checkout umask: nothing in the package is group/other writable."""
+    tree.chmod(0o755)
+    for path in tree.rglob("*"):
+        if path.is_symlink():
+            continue
+        executable = path.is_dir() or path.stat().st_mode & 0o100
+        path.chmod(0o755 if executable else 0o644)
 
 
 def build(recipe: Recipe, arch: str, triplet: str, stock_copyright: Path, output: Path,
@@ -111,6 +125,7 @@ def build(recipe: Recipe, arch: str, triplet: str, stock_copyright: Path, output
         control = tree / "DEBIAN/control"
         control.parent.mkdir()
         control.write_text(control_text(recipe, arch))
+        normalize_modes(tree)
         name = recipe.deb_name(arch)
         subprocess.run(["dpkg-deb", "--root-owner-group", "-Zgzip", "-z3", "--build",
                         str(tree), str(work / name)], check=True)

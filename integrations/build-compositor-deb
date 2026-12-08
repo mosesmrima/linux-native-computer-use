@@ -109,6 +109,10 @@ deb=$(python3 "$root/integrations/package-compositor" "$desktop" --arch "$arch" 
 dpkg-deb --info "$deb"
 log "Checking that Depends resolves to the exact archive versions"
 apt-get install -s "$deb" >/dev/null
+# GitHub serves "~" in asset names as "."; upload under the name the manifest will list.
+asset="$out/$(basename "$deb" | tr '~' '.')"
+test "$deb" = "$asset" || mv "$deb" "$asset"
+deb=$asset
 
 mkdir -p "$out/sources"
 for file in $RECIPE_SOURCE_FILES; do cp "$work/sources/$file" "$out/sources/"; done
