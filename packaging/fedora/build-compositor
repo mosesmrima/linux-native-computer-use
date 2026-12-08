@@ -64,6 +64,7 @@ def check_repo_versions(pin: fc.DesktopPin) -> None:
 
 def prepare_spec(pins: fc.Pins, pin: fc.DesktopPin, work: Path) -> tuple[Path, Path]:
     """Install the verified SRPM into a private topdir and add our patches to its spec."""
+    work.mkdir(parents=True, exist_ok=True)
     srpm = download(fc.srpm_url(pins, pin.srpm), work / pin.srpm, pin.sha256)
     topdir = work / "rpmbuild"
     run("rpm", "-i", "--define", f"_topdir {topdir}", srpm)
