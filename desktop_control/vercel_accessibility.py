@@ -148,7 +148,7 @@ class VercelWindow(SemanticWindow):
             raise LookupError("The observed control is no longer an enabled button")
         if ref is None:
             return activate_button_element(node, require_unique=True, check_authority=self._check_open)
-        self._call("click", ref)
+        return self._call("click", ref)
 
     def replace_text(self, handle, value):
         if not isinstance(value, str) or len(value) > MAX_FIELD_CHARACTERS or "\0" in value:
@@ -161,7 +161,7 @@ class VercelWindow(SemanticWindow):
             raise LookupError("The observed control is no longer an editable text field")
         if complete_field_text(node) != expected.original_text:
             raise LookupError("Field changed since observation; read the current text before editing")
-        self._call("set-value", ref, "--stdin", stdin=value)
+        return self._call("set-value", ref, "--stdin", stdin=value)
 
     def close(self):
         super().close()

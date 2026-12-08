@@ -56,6 +56,8 @@ linux-window release
 
 Handles are single-use, so the agent must run `observe` again after each action. Password fields are never exposed.
 
+`press` and `set-text` verify their effect: the session reads a compact witness of the window (roles, names, bounded values and action-relevant states) before the action, then polls it for up to one second afterwards and adds `effect` to the result: `verified`, short `changed` diffs, `added`/`removed` counts, `waited_ms`, and for `set-text` a read-back `text_matches`. When agent-desktop reports its own effect it appears as `effect.adapter`. On this machine (GNOME Calculator, GTK4) the check added roughly 100-150 ms per command. `select --no-verify` turns it off for the session.
+
 Sessions belong to your user account, not to one agent: any program running as you can use an active session, just as it could use your desktop directly. Release sessions when you're done; idle ones end after 30 minutes. Several agents can each hold their own window at the same time. Each window accepts one controller. Pass `--session ID` or set `LINUX_WINDOW_SESSION` when more than one session is active.
 
 ## Ending access

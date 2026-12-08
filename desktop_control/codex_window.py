@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from gi.repository import GLib
 
 from .codex import AppServer, ToolError, function
+from .effects import summarize_adapter
 from .grant import grant_directory, retained_session, session_lock
 from .portal import DesktopPortal, PortalError
 from .semantics import AccessibleRef, SemanticWindow, application_for_pid, window_writer
@@ -67,13 +68,11 @@ class WindowTools:
             elif name == "window_press":
                 if not isinstance(args["button"], str):
                     raise ToolError("Use a button handle from the latest observation")
-                self.scope.press_button(args["button"])
-                value = {"accepted": True}
+                value = _accepted(self.scope.press_button(args["button"]))
             elif name == "window_set_text":
                 if not isinstance(args["editable"], str):
                     raise ToolError("Use an editable handle from the latest observation")
-                self.scope.replace_text(args["editable"], args["text"])
-                value = {"accepted": True}
+                value = _accepted(self.scope.replace_text(args["editable"], args["text"]))
             elif name == "monitor_capture":
                 picture, = self.monitor.screenshot()
                 data = Path(picture["filepath"]).read_bytes()
@@ -85,6 +84,12 @@ class WindowTools:
         except (LookupError, ValueError, TypeError, GLib.Error, PortalError, OSError, RuntimeError) as error:
             raise ToolError(str(error)) from error
         return [{"type": "inputText", "text": json.dumps(value)}]
+
+
+def _accepted(reply):
+    """The action result, with the adapter's own effect report when it gives one (agent-desktop)."""
+    adapter = summarize_adapter(reply)
+    return {"accepted": True, "adapter_effect": adapter} if adapter else {"accepted": True}
 
 
 def run(args, *, on_tool_result=None):
