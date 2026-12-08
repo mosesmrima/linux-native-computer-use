@@ -130,6 +130,17 @@ def check_portal() -> Check:
     return Check("portal", OK, f"RemoteDesktop portal v{version}")
 
 
+def check_tray(run: Callable[..., tuple[int, str]] = _run) -> Check:
+    code, output = run(["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path",
+                        "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.NameHasOwner",
+                        "org.kde.StatusNotifierWatcher"])
+    if code == 0 and "true" in output:
+        return Check("tray", OK, "StatusNotifierWatcher present: the agent-active tray indicator shows")
+    return Check("tray", INFO, "no StatusNotifierWatcher: no tray indicator",
+                 "The Stop notification is still shown. For a tray indicator on GNOME, enable the "
+                 "AppIndicator extension (gnome-shell-extension-appindicator); KDE Plasma has one built in.")
+
+
 def find_codex(env: dict[str, str] | None = None) -> str | None:
     env = dict(os.environ) if env is None else env
     if BUNDLED_CODEX.is_file():
@@ -209,7 +220,8 @@ def run_checks(prefix: Path | None = None) -> list[Check]:
     checks: list[Check] = [check_platform(), check_session(), check_python()]
     host = partial(check_host, prefix) if prefix else check_host
     groups: Iterable[Callable[[], Check | list[Check]]] = (
-        check_introspection, check_accessibility, check_portal, check_codex, host, check_compositor)
+        check_introspection, check_accessibility, check_portal, check_tray, check_codex, host,
+        check_compositor)
     for group in groups:
         try:
             result = group()

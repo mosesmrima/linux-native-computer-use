@@ -34,7 +34,7 @@ Or run a dedicated, locked-down Codex turn without an agent session:
 codex-window --prompt "Use the Calculator buttons to compute 24 times 7 and verify the result."
 ```
 
-Stop access any time with `linux-window release`, `codex-window stop`, or the notification's **Stop** button.
+Stop access any time with `linux-window release`, `codex-window stop`, the notification's **Stop** button, or **Stop agent access** in the tray indicator (KDE, or GNOME with the AppIndicator extension).
 
 ## Modes
 
