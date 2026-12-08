@@ -1,19 +1,90 @@
 # Linux Native Computer Use
 
-The Debian experimental2 build supports two independent agents and foreground typing on patched GNOME and KDE. Updated recordings, supported inputs, installation results and known limits are in the [release qualification](docs/release-qualification.md).
+[![CI](https://github.com/mosesmrima/linux-native-computer-use/actions/workflows/ci.yml/badge.svg)](https://github.com/mosesmrima/linux-native-computer-use/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/linux-native-computer-use)](https://www.npmjs.com/package/linux-native-computer-use)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
-A reference client for combining Linux desktop interfaces. It uses XDG RemoteDesktop and ScreenCast for consent and session lifetime, PipeWire for capture, libei for emulated keyboard and pointer input, and AT-SPI for application semantics. The client uses native libraries through GObject introspection and C extensions for input and capture.
+**Let an AI agent work in one Linux window you choose, while you keep typing in another.**
 
-## Install the Debian 13 amd64 kit with npm
+You pick the window in a native dialog. The agent reads its controls, presses buttons and fills in fields in the background, without taking your pointer, keyboard focus or clipboard. You can stop it at any moment. Works natively with **any coding agent that can run a shell command**: Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot, opencode, Goose, Amp, Windsurf. A bundled Agent Skill teaches each agent how to use it.
 
-Install the [public npm package](https://www.npmjs.com/package/linux-native-computer-use), then verify the kit and install the host for your user.
+It combines the Linux desktop's own interfaces: AT-SPI accessibility, XDG RemoteDesktop/ScreenCast portals, PipeWire capture and libei input, plus optional patched Mutter/KWin builds that scope pixels and input to a single window.
+
+## Quick start
 
 ```sh
 npm install -g linux-native-computer-use
-linux-native-computer-use setup
+linux-native-computer-use setup            # installs linux-window and codex-window in ~/.local/bin
+linux-native-computer-use skills install   # teaches your agents to use it (add --codex-rule for Codex's sandbox)
+linux-native-computer-use doctor           # checks this desktop and explains any fixes
 ```
 
-On the matching GNOME build, `linux-native-computer-use preview` opens a second desktop. See the [npm package guide](integrations/npm/README.md) for starting Codex there. Maintainers can rebuild the npm tarball from the verified offline kit with `integrations/package-npm`.
+Then ask your agent: *"Use the Calculator to compute 24 × 7."* A chooser opens and you pick the window. The agent then drives it with plain commands ([guide](docs/agents.md)):
+
+```sh
+linux-window select          # you pick the window
+linux-window observe         # controls, text and handles as JSON
+linux-window press HANDLE    # or: linux-window set-text HANDLE 'value'
+linux-window release
+```
+
+Or run a dedicated, locked-down Codex turn without an agent session:
+
+```sh
+codex-window --prompt "Use the Calculator buttons to compute 24 times 7 and verify the result."
+```
+
+Stop access any time with `linux-window release`, `codex-window stop`, or the notification's **Stop** button.
+
+## Modes
+
+| Mode | Command | Needs | Agent can |
+| --- | --- | --- | --- |
+| Agent commands | `linux-window select/observe/press/set-text` | Any GNOME/KDE desktop with AT-SPI, Wayland or X11 | Your agent reads controls, presses buttons, replaces text fields |
+| Codex turn (accessibility) | `codex-window --prompt …` | Same, plus a signed-in Codex | A dedicated, locked-down Codex turn does the same |
+| Compositor | `codex-window --compositor --prompt …` | Debian 13 with the bundled patched GNOME 48.7 or KWin 6.3.6, Wayland login | See, click and type in one already-open surface |
+| Visual (Qt) | `codex-window --visual --prompt …` | Qt 6 Widgets app started with `codex-window launch` | Window image, clicks and text |
+| Monitor | `python3 -m desktop_control codex-window --monitor ask …` | XDG portal consent | See a whole monitor and send input to it |
+
+## Requirements
+
+- Linux x86-64. Prebuilt compositor packages and the nested preview target **Debian 13 (trixie) amd64**; agent commands and accessibility turns run on other GNOME/KDE desktops with system Python 3.11+, PyGObject, GTK 4 and AT-SPI.
+- `sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-atspi-2.0 gir1.2-gdkpixbuf-2.0`
+- For Codex turns: the Codex desktop app or CLI, signed in.
+
+## Commands
+
+```text
+linux-native-computer-use setup | skills install | doctor | uninstall | verify | kit-path | preview | run | codex
+linux-window select [--pid PID] | observe | press HANDLE | set-text HANDLE TEXT | status | sessions | release
+codex-window --prompt TASK [--pid PID] [--compositor | --visual] [--timeout SECONDS]
+codex-window doctor | stop [SESSION_ID] | launch APP [ARGS] | --version
+```
+
+Every command has `--help`.
+
+## Documentation
+
+- [Agent guide (Claude Code, Codex, Gemini, Cursor …)](docs/agents.md) · [Troubleshooting](docs/troubleshooting.md) · [Security model](SECURITY.md)
+- [npm kit guide](integrations/npm/README.md) · [Compositor login setup](docs/compositor-login.md) · [Compositor trial report](docs/compositor-trial.md)
+- [Release qualification](docs/release-qualification.md) · [Verification results](docs/verification.md) · [Platform parity](docs/platform-parity.md) · [Comparison with Vercel agent-desktop](docs/comparison.md)
+- [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Publishing](docs/publishing.md)
+
+## How it compares
+
+| | This project | Full-desktop agents (screenshots + global input) | Container/VM agents |
+| --- | --- | --- | --- |
+| Works in your live session | Yes | Yes | No, separate desktop |
+| You keep using the computer during a turn | Yes, input stays on your seat | No, they move your pointer and focus | Yes |
+| Scope of access | One window you pick | Whole screen | Whole virtual desktop |
+| Native Wayland on GNOME and KDE | Yes | Often X11 or wlroots only | n/a |
+| Revocation | Stop command, notification, window close | Kill the process | Stop the container |
+
+---
+
+# Detailed guide
+
+The Debian experimental2 build supports two independent agents and foreground typing on patched GNOME and KDE. Updated recordings, supported inputs, installation results and known limits are in the [release qualification](docs/release-qualification.md). On the matching GNOME build, `linux-native-computer-use preview` opens a second desktop; see the [npm package guide](integrations/npm/README.md) for starting Codex there. Maintainers can rebuild the npm tarball from the verified offline kit with `integrations/package-npm`.
 
 ## Compositor trials for already-open windows
 

@@ -1,0 +1,37 @@
+# Tooling configuration only. The host runs on Debian's system Python with PyGObject
+# and is installed by integrations/install-window, not by pip.
+[project]
+name = "linux-native-computer-use"
+dynamic = ["version"]
+requires-python = ">=3.11"
+description = "Let AI agents operate one Linux window you choose, while you keep working in another."
+license = "GPL-3.0-or-later"
+
+[tool.ruff]
+# New code should stay within 120 columns; the limit tolerates existing long lines.
+line-length = 150
+target-version = "py311"
+# native/ holds qualified compositor inputs whose bytes are pinned by the release; never reformat them.
+extend-exclude = ["native"]
+extend-include = [
+    "integrations/codex-window",
+    "integrations/install-window",
+    "integrations/sky-window",
+    "integrations/nested-gnome",
+    "integrations/npm/bin/linux-native-computer-use",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]
+# E402: gi.require_version() must run before gi.repository imports.
+ignore = ["E402"]
+
+[tool.ruff.lint.per-file-ignores]
+# Desktop smoke tests and fixtures favour readable, linear scripts.
+"tests/**" = ["E501", "E701", "E702", "B905", "B007", "B023"]
+"integrations/release/sbom.py" = ["B023"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit"]
+addopts = "-q"
+markers = ["desktop: needs PyGObject and a session bus"]

@@ -1,0 +1,53 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Do not paste window contents, credentials or tokens.**
+        For security issues use [private vulnerability reporting](https://github.com/mosesmrima/linux-native-computer-use/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you ran, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. linux-native-computer-use setup
+        2. codex-window --prompt "..."
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - Agent commands / skill (linux-window)
+        - Codex turn (codex-window --prompt)
+        - Compositor (--compositor)
+        - Visual Qt bridge (--visual)
+        - Monitor sharing (--monitor)
+        - Installation / npm package
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `linux-native-computer-use doctor --json`
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error output
+      description: Terminal output with any window content removed.
+      render: text

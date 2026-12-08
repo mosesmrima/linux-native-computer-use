@@ -139,8 +139,10 @@ def run(args, *, on_tool_result=None):
         check_session = gate.require_open if gate else session._require_open
         if visual:
             check_session = visual.require_open
+        # Always isolate the dedicated engine from ambient plugins, MCP servers and hooks,
+        # including monitor turns, whose tools can reach the whole shared desktop.
         codex = resources.enter_context(AppServer(binary, directory, use_user_config=True,
-                                                  window_only=bool(gate), check_session=check_session))
+                                                  window_only=True, check_session=check_session))
         def dispatch(name, arguments):
             if gate:
                 check_session()

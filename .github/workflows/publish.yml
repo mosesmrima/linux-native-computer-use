@@ -45,6 +45,9 @@ jobs:
           "$cli" verify
           cmp bom.cdx.json "$("$cli" kit-path)/bom.cdx.json"
           state=$(python3 integrations/release/registry-state.py)
+          if [[ "$state" == unreleased ]]; then
+            echo "::warning title=Unreleased changes::Shipped files changed without a version bump. Nothing was published; bump integrations/npm/package.json and regenerate bom.cdx.json to release."
+          fi
           checksum=$(sha256sum "$archive" | cut -d' ' -f1)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "state=$state" >> "$GITHUB_OUTPUT"
@@ -84,7 +87,7 @@ jobs:
 
   tag:
     needs: [build, publish]
-    if: needs.build.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped') && !cancelled()
+    if: needs.build.result == 'success' && needs.build.outputs.state != 'unreleased' && (needs.publish.result == 'success' || needs.publish.result == 'skipped') && !cancelled()
     runs-on: ubuntu-24.04
     permissions:
       contents: write

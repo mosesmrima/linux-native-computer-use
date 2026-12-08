@@ -1,7 +1,24 @@
 {
   "name": "linux-native-computer-use",
-  "version": "0.1.1",
-  "description": "Choose one open Wayland window for a Codex turn on supported Debian 13 desktops.",
+  "version": "0.2.0",
+  "description": "Let coding agents (Claude Code, Codex, Gemini CLI, Cursor, Copilot ...) operate one Linux window you choose, in the background, with native consent and revocation.",
+  "keywords": [
+    "computer-use",
+    "codex",
+    "claude",
+    "ai-agent",
+    "linux",
+    "wayland",
+    "gnome",
+    "kde",
+    "at-spi",
+    "accessibility",
+    "desktop-automation",
+    "agent-skills",
+    "claude-code",
+    "gemini-cli",
+    "cursor"
+  ],
   "os": [
     "linux"
   ],

@@ -1,14 +1,16 @@
 {
   "name": "computer",
-  "version": "0.1.0",
-  "description": "Operate one compositor-approved Wayland window with the local codex-window host.",
+  "version": "0.2.0",
+  "description": "Operate one Linux window the user chooses: native linux-window commands for this agent, or a scoped compositor turn.",
   "skills": "./skills/",
   "interface": {
     "displayName": "Computer (Wayland)",
-    "shortDescription": "Pick an open Linux window for a scoped Codex turn.",
-    "longDescription": "Independent experimental Linux integration. The desktop picker grants access to one window in a session running the matching patched compositor.",
+    "shortDescription": "Pick an open Linux window for this agent to operate.",
+    "longDescription": "Independent Linux integration. You choose one window in a native dialog; the agent reads its controls, presses buttons and fills fields in the background. On the matching patched compositor it can also run a scoped pixel-level turn.",
     "developerName": "Native Wayland",
     "category": "Productivity",
-    "defaultPrompt": ["Work in an open window I choose."]
+    "defaultPrompt": [
+      "Work in an open window I choose."
+    ]
   }
 }

@@ -1,0 +1,13 @@
+{
+  "name": "linux-native-computer-use",
+  "owner": { "name": "mosesmrima", "url": "https://github.com/mosesmrima" },
+  "metadata": { "description": "Native Linux computer use for coding agents." },
+  "plugins": [
+    {
+      "name": "linux-window",
+      "source": "./",
+      "description": "Operate one Linux desktop window the user chooses, in the background.",
+      "category": "productivity"
+    }
+  ]
+}

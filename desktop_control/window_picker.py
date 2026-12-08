@@ -10,13 +10,20 @@ from gi.repository import GLib, Gtk, Pango
 from .semantics import AccessibleRef, Atspi, applications_for_pid, top_level_windows
 
 
-def choose_window(pid=None, *, visual=False):
+def choose_window(pid=None, *, visual=False, timeout=None):
     if not Gtk.init_check():
         raise RuntimeError("A graphical session is required to choose a window")
     Atspi.set_timeout(1000, 2000)
     desktop = Atspi.get_desktop(0)
-    apps = applications_for_pid(pid) if pid is not None else (
-        desktop.get_child_at_index(i) for i in range(desktop.get_child_count()))
+    if pid is not None:
+        apps = applications_for_pid(pid)
+    else:
+        apps = []
+        for index in range(desktop.get_child_count()):
+            try:
+                apps.append(desktop.get_child_at_index(index))
+            except GLib.Error:
+                continue  # The application exited while the chooser was opening.
     choices = []
     for app in apps:
         try:
@@ -78,10 +85,22 @@ def choose_window(pid=None, *, visual=False):
     outer.append(cancel)
     window.connect("close-request", lambda _window: loop.quit() or True)
     window.present()
+    expired = []
+
+    def expire():
+        expired.append(True)
+        loop.quit()
+        return GLib.SOURCE_REMOVE
+
+    timer = GLib.timeout_add_seconds(max(1, int(timeout)), expire) if timeout else 0
     try:
         loop.run()
     finally:
+        if timer and not expired:
+            GLib.source_remove(timer)
         window.destroy()
+    if expired and not result:
+        raise RuntimeError("Window selection timed out")
     if not result:
         raise RuntimeError("Window selection cancelled")
     return result[0]

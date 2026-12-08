@@ -125,6 +125,8 @@ def window_server(directory, max_frames):
         try:
             if not grant.bus.is_closed():
                 grant.call("Stop")
+        except GLib.Error:
+            pass  # The compositor already ended the grant; keep the original error, if any.
         finally:
             grant.close_semantics()
             if not grant.bus.is_closed():

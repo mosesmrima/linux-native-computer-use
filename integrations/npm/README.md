@@ -1,15 +1,41 @@
 # Linux Native Computer Use
 
-Give Codex access to one window you choose while you type in another. This kit targets Debian 13 on x86-64. It includes the local **Computer (Wayland)** Codex plugin, its native host, matched compositor packages and corresponding sources. Install the Codex desktop app separately.
+**Let an AI agent work in one Linux window you choose, while you keep typing in another.** You pick the window in a native dialog; the agent reads its controls, presses buttons and fills in fields in the background. Works natively with any coding agent that runs shell commands (Claude Code, Codex, Gemini CLI, Cursor, Copilot, opencode, Goose, Amp, Windsurf) through a bundled Agent Skill. Stop it any time with `codex-window stop` or the notification's Stop button.
 
 ## Install
 
 ```sh
 npm install -g linux-native-computer-use
-linux-native-computer-use setup
+linux-native-computer-use setup            # installs linux-window + codex-window in ~/.local/bin (no sudo, no install scripts)
+linux-native-computer-use skills install   # installs the agent skill in ~/.agents/skills and ~/.claude/skills
+linux-native-computer-use doctor           # checks prerequisites and explains fixes
 ```
 
-The npm package has no install scripts. The setup command checks the bundled files and installs the host under `~/.local`. Add `~/.local/bin` to your PATH if needed. GTK, PyGObject and the system desktop dependencies must be installed separately.
+Needs Linux x86-64 with system Python 3.11+, PyGObject, GTK 4 and AT-SPI (`sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-atspi-2.0 gir1.2-gdkpixbuf-2.0`). Add `~/.local/bin` to your PATH if needed. The patched compositor packages and preview target Debian 13 amd64.
+
+## Use from your agent
+
+Ask your agent, for example *"use the Calculator to compute 24 × 7"*. It follows the skill:
+
+```sh
+linux-window select          # a chooser opens; you pick the window
+linux-window observe         # controls, text and handles as JSON
+linux-window press HANDLE    # or: linux-window set-text HANDLE 'value'
+linux-window release
+```
+
+Or run a dedicated, locked-down Codex turn: `codex-window --prompt "Use the Calculator buttons to compute 24 times 7"`. [Agent guide](https://github.com/mosesmrima/linux-native-computer-use/blob/main/docs/agents.md) · [Troubleshooting](https://github.com/mosesmrima/linux-native-computer-use/blob/main/docs/troubleshooting.md)
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `setup [--prefix DIR]` | Install or update the per-user host |
+| `doctor [--json]` | Read-only diagnostics with fixes |
+| `skills install\|uninstall\|list [--target agents\|claude] [--project DIR]` | Install the agent skill |
+| `uninstall` | Remove the per-user host |
+| `verify` / `kit-path` | Check the bundled kit / print its location |
+| `preview`, `run`, `codex` | Nested GNOME desktop for trying compositor mode |
 
 ## Try GNOME in a second desktop
 
