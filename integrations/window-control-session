@@ -3,15 +3,52 @@
 import argparse
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 EXTENSION = "window-trial@native-desktop-control"
 KDE_KEY = "windowcontroltrialEnabled"
 UNITS = {"gnome": "org.gnome.Shell@wayland.service", "kde": "plasma-kwin_wayland.service"}
+CHECKOUT = Path(__file__).resolve().parent.parent
+
+
+def load_builds_module(desktop, prefix):
+    """The manifest reader shipped beside the helper, or the checkout's copy when run from source."""
+    for path in (prefix / "share" / f"native-window-control-{desktop}" / "compositor_builds.py",
+                 CHECKOUT / "desktop_control/compositor_builds.py"):
+        if path.is_file():
+            spec = importlib.util.spec_from_file_location("compositor_builds", path)
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = module  # dataclasses resolve annotations through sys.modules
+            spec.loader.exec_module(module)
+            return module
+    raise RuntimeError("Cannot find compositor_builds.py; reinstall the compositor package")
+
+
+def compatible_build(desktop, prefix, builds_module=None, version_of=None, host=None):
+    """Return the build whose exact package versions are installed, or raise with what is required.
+
+    The private compositor library replaces the distribution's copy at login, so any other
+    version of the listed packages would break the session.
+    """
+    cb = builds_module or load_builds_module(desktop, prefix)
+    identity = prefix / "share/doc" / f"native-window-control-{desktop}" / "build.json"
+    builds = (cb.load_identity(identity),) if identity.is_file() else cb.available_builds()
+    host = host or cb.host_identity(cb.os_release(), cb.dpkg_architecture())
+    version_of = version_of or (lambda package: cb.installed_version(package, host.arch))
+    match = cb.evaluate(builds, host, desktop, version_of)
+    if match.build is not None:
+        return match.build
+    if not match.candidates:
+        raise RuntimeError(f"No {desktop} compositor build exists for {host.distro} {host.release} {host.arch}.")
+    wanted = "; or ".join(cb.describe_requirements(build) for build in match.candidates)
+    raise RuntimeError(f"The installed packages do not match this compositor build. It needs exactly: {wanted}. "
+                       "Install the matching compositor package for your system before enabling.")
 
 
 def atomic_save(path, data, *, new=False):
@@ -95,7 +132,16 @@ class KdeSettings:
             subprocess.run(["kwriteconfig6", *self.arguments, *args], check=True)
 
 
-def run(desktop, command, *, prefix, reload_manager):
+def build_status(desktop, prefix, check_build):
+    try:
+        return {"compositor_build": check_build(desktop, prefix).id, "compositor_build_error": None}
+    except (OSError, RuntimeError, ValueError) as error:
+        return {"compositor_build": None, "compositor_build_error": str(error)}
+
+
+def run(desktop, command, *, prefix, reload_manager, check_build=compatible_build):
+    if command == "enable":
+        check_build(desktop, prefix)
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "native-window-control"
     sample = prefix / "share/doc" / f"native-window-control-{desktop}" / "window-control.conf"
@@ -119,7 +165,8 @@ def run(desktop, command, *, prefix, reload_manager):
             print(json.dumps({"desktop": desktop, "package_configuration_present": installed,
                               "override_matches_package": current is not None and current == expected,
                               "picker_configured": settings.configured(), "managed": journal is not None,
-                              "manager_reload_pending": bool(journal and journal["phase"] != "enabled")}))
+                              "manager_reload_pending": bool(journal and journal["phase"] != "enabled"),
+                              **build_status(desktop, prefix, check_build)}))
             return
         if command == "enable":
             payload = sample.read_bytes()

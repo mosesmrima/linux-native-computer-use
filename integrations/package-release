@@ -25,6 +25,10 @@ for file in codex-window sky-window install-window launch-codex-wayland nested-g
     cp "$root/integrations/$file" "$kit/project/integrations/"
 done
 cp -R "$root/integrations/codex-marketplace" "$root/integrations/licenses" "$kit/project/integrations/"
+mkdir -p "$kit/project/integrations/release"
+# package-compositor reads its recipes; doctor and the session helper read the build manifest.
+cp "$root/integrations/release/compositor_recipes.py" "$root/integrations/release/compositor-builds.json" \
+    "$root/integrations/release/compositor-manifest.json" "$kit/project/integrations/release/"
 cp -R "$root/skills" "$kit/project/"
 for file in compositor-login compositor-trial release-qualification; do
     cp "$root/docs/$file.md" "$kit/project/docs/"
