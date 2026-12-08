@@ -1,0 +1,5 @@
+{
+  "none": {"sessions": []},
+  "one": {"sessions": ["0123456789abcdef"]},
+  "two": {"sessions": ["0123456789abcdef", "fedcba9876543210"]}
+}

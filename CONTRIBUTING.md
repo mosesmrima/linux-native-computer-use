@@ -69,6 +69,8 @@ python3 integrations/release/prepare-inputs.py
 integrations/package-npm
 ```
 
+`tests/e2e_linux_window.sh` drives `linux-window` end to end like an agent (select as the human in the chooser, press 2 4 × 7 =, expect 168, release). It runs on your current desktop, or with `--headless` on a private Xvfb + D-Bus + AT-SPI desktop (needs `xvfb openbox x11-utils gnome-calculator`), as CI does. Set `DESKTOP_CONTROL_AGENT_DESKTOP` to the agent-desktop binary to test the default Vercel adapter; otherwise it falls back to `--accessibility atspi`. The JSON that `linux-window` prints is pinned by golden files in `tests/unit/fixtures/contracts/`.
+
 Changes to real desktop behaviour also need a smoke test on a disposable desktop, for example `tests/run_headless_semantics.sh` (GNOME) or `tests/run_headless_kde.sh`. The README and [docs/verification.md](docs/verification.md) list the environment variables that enable each scenario. Mention which ones you ran in the PR.
 
 ## Style

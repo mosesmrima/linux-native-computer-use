@@ -1,0 +1,39 @@
+{
+  "_comment": "Failures print nothing on stdout, one line 'linux-window COMMAND: MESSAGE' on stderr, and exit 1.",
+  "select_cancelled": {
+    "argv": ["select"],
+    "stderr": "linux-window select: Window selection cancelled"
+  },
+  "select_daemon_crashed": {
+    "argv": ["select"],
+    "stderr": "linux-window select: The window session failed to start: RuntimeError: no display"
+  },
+  "select_bad_numbers": {
+    "argv": ["select", "--idle-minutes", "0"],
+    "stderr": "linux-window select: --idle-minutes and --timeout must be positive"
+  },
+  "observe_without_session": {
+    "argv": ["observe"],
+    "stderr": "linux-window observe: No window is selected. Run: select (the operator picks the window)"
+  },
+  "observe_with_several_sessions": {
+    "argv": ["observe"],
+    "stderr": "linux-window observe: Several window sessions are active; pass --session ID or set LINUX_WINDOW_SESSION. Active: 0123456789abcdef, fedcba9876543210"
+  },
+  "status_bad_session_id": {
+    "argv": ["status", "--session", "../../etc/passwd"],
+    "stderr": "linux-window status: Session IDs are 16 lowercase hexadecimal characters"
+  },
+  "status_after_release": {
+    "argv": ["status", "--session", "0123456789abcdef"],
+    "stderr": "linux-window status: Window session 0123456789abcdef is not active. Run: select"
+  },
+  "press_stale_handle": {
+    "argv": ["press", "b9", "--session", "0123456789abcdef"],
+    "stderr": "linux-window press: Use a button handle from the latest observation"
+  },
+  "press_after_window_closed": {
+    "argv": ["press", "b1", "--session", "0123456789abcdef"],
+    "stderr": "linux-window press: Window access ended: The approved window closed. Run select again."
+  }
+}

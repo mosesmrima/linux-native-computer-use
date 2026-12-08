@@ -83,7 +83,8 @@ def uninstall(prefix):
         shutil.rmtree(root)
         removed.append(str(root))
     print("\n".join(["Removed:", *removed]) if removed else "Nothing to remove.")
-    print("Agent skills and the Codex rule stay until: linux-native-computer-use skills uninstall --codex-rule\n"
+    print("Agent skills, the Codex rule and the Claude Code permission stay until: "
+          "linux-native-computer-use skills uninstall --codex-rule --claude-permission\n"
           "Compositor packages, if installed, are managed with apt (run their session helper's rollback first).")
 
 
@@ -149,7 +150,79 @@ prefix_rule(
     print(f"Installed {path} (Codex may run linux-window outside its sandbox)")
 
 
-def skills(action, target, project, codex=False):
+CLAUDE_PERMISSION = "Bash(linux-window:*)"
+CLAUDE_PERMISSION_MARKER = ".linux-window-permission-installed-by-linux-native-computer-use"
+
+
+def claude_home():
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def read_claude_settings(path):
+    """Return the settings object and its allow list, refusing anything we would have to reshape."""
+    try:
+        settings = json.loads(path.read_text()) if path.exists() else {}
+    except ValueError as error:
+        raise SystemExit(f"{path} is not valid JSON ({error}); leaving it unchanged.") from None
+    except OSError as error:
+        raise SystemExit(f"{path}: cannot read it ({error.strerror}); leaving it unchanged.") from None
+    permissions = settings.get("permissions", {}) if isinstance(settings, dict) else None
+    allow = permissions.get("allow", []) if isinstance(permissions, dict) else None
+    if not isinstance(allow, list):
+        raise SystemExit(f"{path} does not have the expected {{\"permissions\": {{\"allow\": [...]}}}} shape; "
+                         "leaving it unchanged.")
+    return settings, allow
+
+
+def write_json_atomically(path, value):
+    target = path.resolve()  # Write through a symlinked settings file instead of replacing the link.
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    mode = target.stat().st_mode & 0o777 if target.exists() else 0o600
+    descriptor, temporary = tempfile.mkstemp(prefix=".settings-", suffix=".tmp", dir=target.parent)
+    try:
+        with os.fdopen(descriptor, "w") as output:
+            output.write(json.dumps(value, indent=2, ensure_ascii=False) + "\n")
+            output.flush()
+            os.fsync(output.fileno())
+        os.chmod(temporary, mode)
+        os.replace(temporary, target)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def claude_permission(action):
+    """Let Claude Code run linux-window without a prompt per command; the chooser still asks the human."""
+    path = claude_home() / "settings.json"
+    marker = claude_home() / CLAUDE_PERMISSION_MARKER
+    settings, allow = read_claude_settings(path)
+    if action == "list":
+        print(f"{path} {CLAUDE_PERMISSION}: {'allowed' if CLAUDE_PERMISSION in allow else 'not allowed'}")
+        return
+    if action == "install":
+        if CLAUDE_PERMISSION in allow:
+            print(f"{path} already allows {CLAUDE_PERMISSION}")
+            return
+        permissions = settings.setdefault("permissions", {})
+        permissions["allow"] = [*allow, CLAUDE_PERMISSION]
+        write_json_atomically(path, settings)
+        descriptor = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "w") as output:
+            output.write(f"linux-native-computer-use added {CLAUDE_PERMISSION} to {path}.\n")
+        print(f"Added {CLAUDE_PERMISSION} to permissions.allow in {path}")
+        return
+    if not marker.is_file():
+        return  # We never added the entry, so it is the user's to keep.
+    if CLAUDE_PERMISSION in allow:
+        remaining = list(allow)
+        remaining.remove(CLAUDE_PERMISSION)
+        settings["permissions"]["allow"] = remaining
+        write_json_atomically(path, settings)
+        print(f"Removed {CLAUDE_PERMISSION} from {path}")
+    marker.unlink()
+
+
+def skills(action, target, project, codex=False, claude=False):
     for directory in skill_dirs(target, project):
         if action == "list":
             print(f"{directory}: {'installed' if owned_skill(directory) else 'not installed'}")
@@ -173,11 +246,16 @@ def skills(action, target, project, codex=False):
             print(f"Removed {directory}")
     if codex:
         codex_rule(action)
+    if claude:
+        claude_permission(action)
     if action == "install":
         print("Start a new agent session, then ask it to use a desktop app.")
         if not codex:
             print("Codex users: its sandbox blocks desktop access. Allow linux-window with: "
                   "linux-native-computer-use skills install --codex-rule")
+        if not claude:
+            print(f"Claude Code users: skip the approval prompt for each linux-window command ({CLAUDE_PERMISSION}) "
+                  "with: linux-native-computer-use skills install --claude-permission")
 
 
 def preview(parser):
@@ -214,6 +292,10 @@ def build_parser():
     skill.add_argument("--codex-rule", action="store_true",
                        help="also manage ~/.codex/rules/linux-window.rules so Codex runs linux-window outside its "
                             "sandbox (needed for Codex; the native window chooser still asks you)")
+    skill.add_argument("--claude-permission", action="store_true",
+                       help=f"also add {CLAUDE_PERMISSION} to permissions.allow in ~/.claude/settings.json so "
+                            "Claude Code runs linux-window without a prompt per command (uninstall removes only "
+                            "the entry this package added)")
     remove = commands.add_parser("uninstall", help="remove the per-user host installed by setup")
     remove.add_argument("--prefix", type=Path, default=DEFAULT_PREFIX)
     commands.add_parser("kit-path", help="print the kit directory containing the guide, sources and .debs")
@@ -242,7 +324,7 @@ def main():
         sys.exit(run_doctor([*(["--json"] if args.json else []), "--prefix", str(args.prefix.expanduser())]))
     if args.command == "skills":
         skills(args.action, args.target, args.project.expanduser().resolve() if args.project else None,
-               codex=args.codex_rule)
+               codex=args.codex_rule, claude=args.claude_permission)
         return
     if args.command == "uninstall":
         uninstall(args.prefix.expanduser())

@@ -170,7 +170,8 @@ class Probe:
     error: str | None = None
 
 
-_READ_ERRORS = (LookupError, RuntimeError, ValueError, TypeError, OSError)
+# AttributeError: a backend scope without the tree readers (e.g. a visual-only scope) is unverifiable, not broken.
+_READ_ERRORS = (LookupError, RuntimeError, ValueError, TypeError, OSError, AttributeError)
 
 
 class Verifier:
