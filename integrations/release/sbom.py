@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Emit the CycloneDX inventory from the actual release files."""
+"""Emit CycloneDX inventories from the actual release files.
+
+    sbom.py KIT                                    the npm kit (what the npm package ships)
+    sbom.py --compositor DIR --tag compositor-vN   a compositor GitHub Release asset set
+"""
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -9,30 +14,26 @@ import tarfile
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
+REPOSITORY = "mosesmrima/linux-native-computer-use"
 
 
-def hashed(kind, name, version, path):
+def sha256(path):
     with path.open("rb") as f:
-        digest = hashlib.file_digest(f, "sha256").hexdigest()
-    return {"type": kind, "name": name, "version": version, "bom-ref": path.name,
-            "hashes": [{"alg": "SHA-256", "content": digest}]}
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def inventory(kit):
-    package = json.loads((ROOT / "integrations/npm/package.json").read_text())
-    npm = f"pkg:npm/{package['name']}@{package['version']}"
-    root = {"type": "application", "name": package["name"], "version": package["version"],
-            "bom-ref": npm, "purl": npm, "licenses": [{"license": {"id": package["license"]}}]}
-    components = []
-    for path in sorted((kit / "packages").glob("*.deb")):
-        def field(key):
-            return subprocess.check_output(["dpkg-deb", "-f", path, key], text=True).strip()
-        name, version, arch = (field(key) for key in ("Package", "Version", "Architecture"))
-        item = hashed("library", name, version, path)
-        item["purl"] = f"pkg:deb/{name}@{quote(version, safe='')}?arch={arch}"
-        item["properties"] = [{"name": "debian:Depends", "value": field("Depends")}]
-        components.append(item)
-    vendor, = (kit / "vendor").glob("*.tar.gz")
+def hashed(kind, name, version, path, ref=None):
+    return {"type": kind, "name": name, "version": version, "bom-ref": ref or path.name,
+            "hashes": [{"alg": "SHA-256", "content": sha256(path)}]}
+
+
+def document(root, components):
+    return {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+            "metadata": {"component": root}, "components": components,
+            "dependencies": [{"ref": root["bom-ref"], "dependsOn": [c["bom-ref"] for c in components]}]}
+
+
+def vendor_component(vendor):
     name = "agent-desktop"
     version = vendor.name.split("-v")[1].split("-")[0]
     item = hashed("application", name, version, vendor)
@@ -44,15 +45,75 @@ def inventory(kit):
             digest = hashlib.file_digest(archive.extractfile(member), "sha256").hexdigest()
             item["components"].append({"type": "file", "name": member.name,
                                        "hashes": [{"alg": "SHA-256", "content": digest}]})
-    components.append(item)
-    for path in sorted((kit / "source").iterdir()):
-        name, release = path.name.split("_", 1)
-        version = release.split(".orig.")[0].split(".debian.")[0].removesuffix(".dsc")
-        components.append(hashed("file", path.name, version, path))
-    return {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
-            "metadata": {"component": root}, "components": components,
-            "dependencies": [{"ref": npm, "dependsOn": [c["bom-ref"] for c in components]}]}
+    return item
+
+
+def inventory(kit):
+    """The npm package: the CLI and kit, whose only third-party binary is the agent-desktop archive."""
+    package = json.loads((ROOT / "integrations/npm/package.json").read_text())
+    npm = f"pkg:npm/{package['name']}@{package['version']}"
+    root = {"type": "application", "name": package["name"], "version": package["version"],
+            "bom-ref": npm, "purl": npm, "licenses": [{"license": {"id": package["license"]}}]}
+    return document(root, [vendor_component(v) for v in sorted((kit / "vendor").glob("*.tar.gz"))])
+
+
+def deb_component(path, build):
+    def field(key):
+        return subprocess.check_output(["dpkg-deb", "-f", path, key], text=True).strip()
+    name, version, arch = (field(key) for key in ("Package", "Version", "Architecture"))
+    item = hashed("library", name, version, path)
+    item["purl"] = f"pkg:deb/{build['distro']}/{name}@{quote(version, safe='')}?arch={arch}"
+    item["properties"] = [{"name": "debian:Depends", "value": field("Depends")},
+                          {"name": "native-window-control:build", "value": build["id"]},
+                          {"name": "native-window-control:status", "value": build["status"]}]
+    return item
+
+
+def package_component(path, build):
+    if build["format"] == "deb":
+        return deb_component(path, build)
+    item = hashed("library", path.name, build["tag"], path)
+    item["properties"] = [{"name": "native-window-control:build", "value": build["id"]},
+                          {"name": "native-window-control:status", "value": build["status"]}]
+    return item
+
+
+def compositor_inventory(folder, manifest, tag):
+    """A compositor-vN release: every package plus the corresponding source files next to it."""
+    root = {"type": "application", "name": "native-window-control-compositor", "version": tag,
+            "bom-ref": f"pkg:github/{REPOSITORY}@{tag}", "purl": f"pkg:github/{REPOSITORY}@{tag}",
+            "licenses": [{"expression": "GPL-2.0-or-later AND GPL-3.0-or-later"}]}
+    components, seen = [], set()
+    for build in (b for b in manifest["builds"] if b["tag"] == tag):
+        components.append(package_component(folder / build["asset"], build))
+        for source in build["sources"]:
+            if source["asset"] in seen:
+                continue
+            seen.add(source["asset"])
+            item = hashed("file", source.get("file", source["asset"]), tag, folder / source["asset"])
+            item["properties"] = [{"name": "native-window-control:corresponding-source-for",
+                                   "value": build["desktop"]}]
+            components.append(item)
+    if not components:
+        raise SystemExit(f"No builds with tag {tag} in the manifest")
+    return document(root, components)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("path", type=Path, help="extracted npm kit, or the compositor asset directory")
+    parser.add_argument("--compositor", action="store_true")
+    parser.add_argument("--tag", help="compositor-vN (with --compositor)")
+    parser.add_argument("--manifest", type=Path, default=ROOT / "integrations/release/compositor-manifest.json")
+    args = parser.parse_args(argv)
+    if args.compositor:
+        if not args.tag:
+            parser.error("--compositor needs --tag")
+        result = compositor_inventory(args.path, json.loads(args.manifest.read_text()), args.tag)
+    else:
+        result = inventory(args.path)
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":
-    print(json.dumps(inventory(Path(sys.argv[1])), indent=2))
+    sys.exit(main())

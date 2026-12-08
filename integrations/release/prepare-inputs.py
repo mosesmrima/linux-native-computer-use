@@ -1,6 +1,15 @@
 #!/usr/bin/env python3
-"""Restore qualified binary inputs and their corresponding sources for a release build."""
+"""Restore the pinned binary inputs for a release build from the published 0.1.0 baseline.
+
+Without options this restores the agent-desktop archive and assembles the npm kit, which no longer
+contains compositor packages. With --compositor it also restores the qualified compositor packages
+(into dist/), their Debian sources and the project's native sources (into build/release-inputs/)
+for integrations/release/compositor-release. That path refuses to pair changed compositor code or
+packaging with the old prebuilt libraries.
+"""
+import argparse
 import hashlib
+import io
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,6 +21,9 @@ ROOT = Path(__file__).resolve().parents[2]
 URL = "https://registry.npmjs.org/linux-native-computer-use/-/linux-native-computer-use-0.1.0.tgz"
 SHA256 = "58eafbdb3b399f1d2c5adafbab1e3cee802a950b93b41de30a7fab4aac907d8e"
 KIT = "package/kit/"
+VENDOR = "agent-desktop-v1.4.0-x86_64-unknown-linux-gnu.tar.gz"
+PROJECT_SOURCE = "native-window-control-project-source_0.1.experimental2.tar"
+PROJECT_PREFIX = "native-window-control-project-source/"
 
 
 def native_input(path):
@@ -21,7 +33,50 @@ def native_input(path):
                         "docs/compositor-login.md"))
 
 
+def check_native_inventory(archive):
+    """Return the shipped native input paths after checking they equal the checkout."""
+    prefix = KIT + "project/"
+    shipped = {m.name[len(prefix):] for m in archive if m.isfile() and m.name.startswith(prefix)
+               and native_input(m.name[len(prefix):])}
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
+    current = {path for path in tracked if native_input(path)}
+    if current != shipped:
+        raise SystemExit("Native source inventory changed; rebuild and qualify the native inputs")
+    for path in sorted(shipped):
+        if archive.extractfile(prefix + path).read() != (ROOT / path).read_bytes():
+            raise SystemExit(f"Rebuild and qualify the native inputs before publishing changes to {path}")
+    return sorted(shipped)
+
+
+def write_project_source(archive, paths, destination):
+    """Write the exact project sources the qualified binaries were built from, reproducibly."""
+    with tarfile.open(destination, "w", format=tarfile.GNU_FORMAT) as output:
+        for path in paths:
+            member = archive.getmember(KIT + "project/" + path)
+            data = archive.extractfile(member).read()
+            info = tarfile.TarInfo(PROJECT_PREFIX + path)
+            info.size, info.mode, info.mtime = len(data), 0o755 if member.mode & 0o111 else 0o644, 0
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            output.addfile(info, io.BytesIO(data))
+
+
+def copy_pinned(archive, manifest, folder, destination):
+    """Only copy files explicitly named in the release manifests."""
+    destination.mkdir(parents=True, exist_ok=True)
+    for line in (ROOT / "integrations/release" / manifest).read_text().splitlines():
+        digest, name = line.split()
+        content = archive.extractfile(KIT + folder + "/" + name).read()
+        if hashlib.sha256(content).hexdigest() != digest:
+            raise SystemExit(f"Digest mismatch for {name}")
+        (destination / name).write_bytes(content)
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compositor", action="store_true",
+                        help="also restore the compositor packages and corresponding sources")
+    args = parser.parse_args()
     target = ROOT / "build/release-inputs"
     target.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryFile() as package:
@@ -32,32 +87,13 @@ def main():
             raise SystemExit("Native input package digest mismatch")
         package.seek(0)
         with tarfile.open(fileobj=package, mode="r:gz") as archive:
-            # Do not pair changed compositor code or packaging with old prebuilt libraries.
-            prefix = KIT + "project/"
-            shipped = {m.name[len(prefix):] for m in archive if m.isfile() and m.name.startswith(prefix)
-                       and native_input(m.name[len(prefix):])}
-            tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
-            current = {path for path in tracked if native_input(path)}
-            if current != shipped:
-                raise SystemExit("Native source inventory changed; rebuild and qualify the native inputs")
-            for path in sorted(shipped):
-                if archive.extractfile(prefix + path).read() != (ROOT / path).read_bytes():
-                    raise SystemExit(f"Rebuild and qualify the native inputs before publishing changes to {path}")
-            # Only copy files explicitly named in the release manifests.
-            for manifest, folder, destination in (
-                ("native-packages.sha256", "packages", ROOT / "dist"),
-                ("debian-sources.sha256", "source", target),
-            ):
-                destination.mkdir(parents=True, exist_ok=True)
-                for line in (ROOT / "integrations/release" / manifest).read_text().splitlines():
-                    digest, name = line.split()
-                    content = archive.extractfile(KIT + folder + "/" + name).read()
-                    if hashlib.sha256(content).hexdigest() != digest:
-                        raise SystemExit(f"Digest mismatch for {name}")
-                    (destination / name).write_bytes(content)
-            vendor = "agent-desktop-v1.4.0-x86_64-unknown-linux-gnu.tar.gz"
-            (target / vendor).write_bytes(archive.extractfile(KIT + "vendor/" + vendor).read())
-    subprocess.run([ROOT / "integrations/package-release", target, target / vendor], cwd=ROOT, check=True)
+            if args.compositor:
+                paths = check_native_inventory(archive)
+                copy_pinned(archive, "native-packages.sha256", "packages", ROOT / "dist")
+                copy_pinned(archive, "debian-sources.sha256", "source", target)
+                write_project_source(archive, paths, target / PROJECT_SOURCE)
+            (target / VENDOR).write_bytes(archive.extractfile(KIT + "vendor/" + VENDOR).read())
+    subprocess.run([ROOT / "integrations/package-release", target / VENDOR], cwd=ROOT, check=True)
 
 
 if __name__ == "__main__":

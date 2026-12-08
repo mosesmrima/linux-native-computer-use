@@ -1,0 +1,120 @@
+#!/usr/bin/python3 -I
+"""Assemble the GitHub Release asset set for one compositor-vN tag from bootstrapped inputs.
+
+Run `integrations/release/prepare-inputs.py --compositor` first. Every package and every
+corresponding source file named in compositor-manifest.json for the tag is verified by SHA-256 and
+copied under its release asset name, next to SHA256SUMS and a CycloneDX bom.cdx.json. The script
+prints the `gh release create` command for the integrator and never publishes anything itself.
+"""
+import argparse
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import shlex
+import shutil
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from desktop_control.compositor_assets import parse_manifest  # noqa: E402
+
+MANIFEST = ROOT / "integrations/release/compositor-manifest.json"
+
+
+def sbom_module():
+    spec = importlib.util.spec_from_file_location("release_sbom", ROOT / "integrations/release/sbom.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def sha256(path):
+    with path.open("rb") as data:
+        return hashlib.file_digest(data, "sha256").hexdigest()
+
+
+def plan(manifest, tag, packages, inputs):
+    """Map each release asset name to (verified local file, sha256)."""
+    builds = [b for b in manifest.builds if b.tag == tag]
+    if not builds:
+        raise SystemExit(f"No builds with tag {tag} in the manifest")
+    assets = {}
+    for build in builds:
+        if not build.sources:
+            raise SystemExit(f"{build.id} has no corresponding sources; GPL binaries ship with their sources")
+        for asset, folder in ((build.package, packages), *((s, inputs) for s in build.sources)):
+            if asset.name in assets and assets[asset.name][1] != asset.sha256:
+                raise SystemExit(f"Asset {asset.name} is listed with two different digests")
+            path = folder / asset.file
+            if not path.is_file():
+                raise SystemExit(f"Missing input {path}; run prepare-inputs.py --compositor")
+            if sha256(path) != asset.sha256:
+                raise SystemExit(f"Digest mismatch for {path}")
+            assets[asset.name] = (path, asset.sha256)
+    return assets
+
+
+def assemble(manifest_path, tag, packages, inputs, output):
+    raw = json.loads(manifest_path.read_text())
+    assets = plan(parse_manifest(raw), tag, packages, inputs)
+    if output.exists() and any(output.iterdir()):
+        raise SystemExit(f"{output} is not empty")
+    output.mkdir(parents=True, exist_ok=True)
+    for name, (path, _digest) in sorted(assets.items()):
+        shutil.copyfile(path, output / name)
+    bom = sbom_module().compositor_inventory(output, raw, tag)
+    (output / "bom.cdx.json").write_text(json.dumps(bom, indent=2) + "\n")
+    lines = [f"{sha256(output / name)}  {name}" for name in sorted([*assets, "bom.cdx.json"])]
+    (output / "SHA256SUMS").write_text("\n".join(lines) + "\n")
+    return sorted(output.iterdir())
+
+
+def notes(manifest, tag):
+    rows = [f"| `{b.id}` | {b.status} | `{b.package.name}` | "
+            + ", ".join(f"{name} {version}" for name, version in b.requires) + " |"
+            for b in manifest.builds if b.tag == tag]
+    return "\n".join([
+        f"Patched compositor packages for linux-native-computer-use ({tag}).",
+        "",
+        "Install with `linux-native-computer-use compositor install`, which downloads the package for "
+        "this machine and verifies it against the SHA-256 pinned in the npm package.",
+        "",
+        "| Build | Status | Package | Requires exactly |", "| --- | --- | --- | --- |", *rows,
+        "",
+        "Corresponding sources (GPL): the Debian source packages (`.dsc`, upstream and Debian archives) "
+        "and the project's native sources (`native-window-control-project-source_*.tar`) are attached "
+        "to this release next to the binaries. `SHA256SUMS` and the CycloneDX `bom.cdx.json` cover "
+        "every asset. GitHub stores `~` and `+` in file names as `.`; the npm CLI restores the Debian "
+        "names that `.dsc` files refer to.",
+        "",
+    ])
+
+
+def gh_command(repository, tag, output, notes_file):
+    files = " ".join(shlex.quote(str(p)) for p in sorted(output.iterdir()))
+    return (f"gh release create {shlex.quote(tag)} --repo {shlex.quote(repository)} --target main "
+            f"--title {shlex.quote('Compositor packages ' + tag)} --notes-file {shlex.quote(str(notes_file))} "
+            f"{files}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--tag", required=True, help="compositor-vN")
+    parser.add_argument("--manifest", type=Path, default=MANIFEST)
+    parser.add_argument("--packages", type=Path, default=ROOT / "dist", help="directory with the package files")
+    parser.add_argument("--inputs", type=Path, default=ROOT / "build/release-inputs",
+                        help="directory with the corresponding source files")
+    parser.add_argument("--output", type=Path, help="asset directory (default: dist/TAG)")
+    args = parser.parse_args()
+    output = (args.output or ROOT / "dist" / args.tag).resolve()
+    manifest = parse_manifest(json.loads(args.manifest.read_text()))
+    files = assemble(args.manifest, args.tag, args.packages.resolve(), args.inputs.resolve(), output)
+    notes_file = output.parent / f"{args.tag}-notes.md"
+    notes_file.write_text(notes(manifest, args.tag))
+    print("\n".join(str(p) for p in files))
+    print("\nPublish (integrator):\n" + gh_command(manifest.repository, args.tag, output, notes_file))
+
+
+if __name__ == "__main__":
+    main()

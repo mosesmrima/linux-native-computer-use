@@ -30,7 +30,7 @@ jobs:
         run: |
           python3 -m py_compile desktop_control/*.py integrations/codex-window integrations/install-window \
             integrations/sky-window integrations/nested-gnome integrations/npm/bin/linux-native-computer-use \
-            integrations/release/*.py
+            integrations/release/*.py integrations/release/compositor-release
 
   unit:
     runs-on: ubuntu-24.04
@@ -75,6 +75,27 @@ jobs:
           "$cli" verify
           "$cli" --help
           cmp bom.cdx.json "$("$cli" kit-path)/bom.cdx.json"
+          kit=$("$cli" kit-path)
+          test ! -e "$kit/packages" && test ! -e "$kit/source"
+          "$cli" compositor list
+
+  compositor-assets:
+    # Rebuilds the compositor-v1 GitHub Release asset set from the pinned baseline and checks it
+    # against compositor-manifest.json, so the manifest the npm package ships always matches.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Assemble, verify and scan the compositor release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 integrations/release/prepare-inputs.py --compositor
+          integrations/release/compositor-release --tag compositor-v1
+          (cd dist/compositor-v1 && sha256sum --check --quiet SHA256SUMS)
+          integrations/release/scan dist/compositor-v1
 
   e2e:
     # Drives linux-window like an agent on a disposable headless desktop (Xvfb, private D-Bus and

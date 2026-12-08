@@ -15,6 +15,10 @@ from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from desktop_control.compositor_assets import Host
 
 OK, WARN, FAIL, INFO = "ok", "warn", "fail", "info"
 SYMBOLS = {OK: "✓", WARN: "!", FAIL: "✗", INFO: "·"}
@@ -63,8 +67,40 @@ def check_platform(release: dict[str, str] | None = None, machine: str | None = 
     if supported:
         return Check("platform", OK, f"{name} on {machine}")
     return Check("platform", WARN, f"{name} on {machine}",
-                 "Prebuilt compositor packages target Debian 13 amd64. Agent commands and accessibility "
-                 "turns may still work on other GNOME/KDE desktops with AT-SPI.")
+                 "Qualified compositor packages target Debian 13 amd64 (see: linux-native-computer-use "
+                 "compositor list). Agent commands work on other GNOME/KDE desktops with AT-SPI, "
+                 "on x86_64 and aarch64.")
+
+
+AGENT_DESKTOP_DELIVERY = {"x86_64": "bundled agent-desktop", "aarch64": "agent-desktop downloaded at setup, pinned by SHA-256"}
+ARCH_ALIASES = {"amd64": "x86_64", "arm64": "aarch64"}
+
+
+def check_arch(machine: str | None = None) -> Check:
+    raw = machine or platform.machine()
+    arch = ARCH_ALIASES.get(raw, raw)
+    if arch in AGENT_DESKTOP_DELIVERY:
+        return Check("arch", OK, f"{arch}: agent commands supported ({AGENT_DESKTOP_DELIVERY[arch]})")
+    return Check("arch", FAIL, f"{raw}: no pinned agent-desktop build",
+                 "Agent commands support x86_64 and aarch64 Linux.")
+
+
+def check_compositor_build(manifest: Path | None = None, host: Host | None = None) -> Check:
+    from desktop_control import compositor_assets as ca
+
+    where = host or ca.detect_host()
+    try:
+        path = manifest or ca.find_manifest(Path(__file__).parent)
+        builds = ca.select_builds(ca.load_manifest(path), where)
+    except ca.CompositorAssetError as error:
+        return Check("compositor-pkg", WARN, f"compositor manifest unavailable: {error}",
+                     "Reinstall the npm package; agent commands are unaffected.")
+    if not builds:
+        return Check("compositor-pkg", INFO,
+                     f"no patched compositor build for {where.distro} {where.release} {where.arch}",
+                     "Optional: agent commands work without compositor mode.")
+    names = ", ".join(f"{b.id} ({b.status})" for b in builds)
+    return Check("compositor-pkg", OK, names, "See: linux-native-computer-use compositor list")
 
 
 def check_session(env: dict[str, str] | None = None) -> Check:
@@ -212,16 +248,16 @@ def check_compositor(version_of: Callable[[str], str | None] = dpkg_version) -> 
                                 f"Activate with: codex-window-session-{desktop} enable"))
     if not any(check.name.startswith("package:") for check in checks):
         checks.append(Check("compositor", INFO, "patched compositor not installed",
-                            "Optional: only needed for --compositor mode. See the kit README."))
+                            "Optional: only needed for --compositor mode. Run: linux-native-computer-use compositor install"))
     return checks
 
 
 def run_checks(prefix: Path | None = None) -> list[Check]:
-    checks: list[Check] = [check_platform(), check_session(), check_python()]
+    checks: list[Check] = [check_platform(), check_arch(), check_session(), check_python()]
     host = partial(check_host, prefix) if prefix else check_host
     groups: Iterable[Callable[[], Check | list[Check]]] = (
         check_introspection, check_accessibility, check_portal, check_tray, check_codex, host,
-        check_compositor)
+        check_compositor, check_compositor_build)
     for group in groups:
         try:
             result = group()

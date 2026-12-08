@@ -1,18 +1,26 @@
 #!/bin/sh
-# Scan Git history and the extracted publish payload (including compressed source archives).
+# Scan Git history and a publish payload (including compressed source archives and .deb contents).
+# Usage: scan dist/linux-native-computer-use-VERSION.tgz   (npm tarball)
+#        scan dist/compositor-vN                           (compositor release asset directory)
 set -eu
+test "$#" = 1 || { echo "Usage: scan NPM_TARBALL|ASSET_DIRECTORY" >&2; exit 2; }
 root=$(git rev-parse --show-toplevel)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-curl --fail --location --silent --show-error --retry 3 \
+curl --fail --location --silent --show-error --retry 3 --proto '=https' \
     https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$tmp/scanner.tgz"
 echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $tmp/scanner.tgz" | sha256sum --check --quiet
 tar -xzf "$tmp/scanner.tgz" -C "$tmp" gitleaks
 "$tmp/gitleaks" git --config "$root/.gitleaks.toml" --redact=100 --log-opts=--all "$root"
 mkdir "$tmp/payload"
-tar -xzf "$1" -C "$tmp/payload"
-mkdir -p "$tmp/payload/debian"
-for deb in "$tmp"/payload/package/kit/packages/*.deb; do
-    dpkg-deb -x "$deb" "$tmp/payload/debian/$(basename "$deb" .deb)"
+if [ -d "$1" ]; then
+    cp -R "$1/." "$tmp/payload/"
+else
+    tar -xzf "$1" -C "$tmp/payload"
+fi
+mkdir -p "$tmp/debian"
+find "$tmp/payload" -type f -name '*.deb' | while IFS= read -r deb; do
+    dpkg-deb -x "$deb" "$tmp/debian/$(basename "$deb" .deb)"
 done
 "$tmp/gitleaks" dir --config "$root/.gitleaks.toml" --redact=100 --max-archive-depth 4 "$tmp/payload"
+"$tmp/gitleaks" dir --config "$root/.gitleaks.toml" --redact=100 --max-archive-depth 4 "$tmp/debian"

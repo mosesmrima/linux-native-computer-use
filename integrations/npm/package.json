@@ -23,7 +23,8 @@
     "linux"
   ],
   "cpu": [
-    "x64"
+    "x64",
+    "arm64"
   ],
   "bin": {
     "linux-native-computer-use": "bin/linux-native-computer-use"

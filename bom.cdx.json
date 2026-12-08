@@ -20,44 +20,6 @@
   },
   "components": [
     {
-      "type": "library",
-      "name": "native-window-control-gnome",
-      "version": "0.1~experimental2",
-      "bom-ref": "native-window-control-gnome_0.1~experimental2_amd64.deb",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "9e0b85f3b0beead9999b55ef16aa38c46f47ca634440ff6deb2027f3bf8e8d68"
-        }
-      ],
-      "purl": "pkg:deb/native-window-control-gnome@0.1~experimental2?arch=amd64",
-      "properties": [
-        {
-          "name": "debian:Depends",
-          "value": "gnome-shell (= 48.7-0+deb13u2), libmutter-16-0 (= 48.7-0+deb13u1), python3, systemd, python3-gi"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "native-window-control-kde",
-      "version": "0.1~experimental2",
-      "bom-ref": "native-window-control-kde_0.1~experimental2_amd64.deb",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "f484bf3937ffb79532631eda2c957b0accc7fae0612046e8356a715125e408fe"
-        }
-      ],
-      "purl": "pkg:deb/native-window-control-kde@0.1~experimental2?arch=amd64",
-      "properties": [
-        {
-          "name": "debian:Depends",
-          "value": "kwin-wayland (= 4:6.3.6-1+deb13u1), libkwin6 (= 4:6.3.6-1+deb13u1), python3, systemd, libkf6config-bin"
-        }
-      ]
-    },
-    {
       "type": "application",
       "name": "agent-desktop",
       "version": "1.4.0",
@@ -98,106 +60,13 @@
           ]
         }
       ]
-    },
-    {
-      "type": "file",
-      "name": "kwin_6.3.6-1+deb13u1.debian.tar.xz",
-      "version": "6.3.6-1+deb13u1",
-      "bom-ref": "kwin_6.3.6-1+deb13u1.debian.tar.xz",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "90e678b292f0017a47362cb4876c99516d5e18148bcda728d68f773bfcac8e84"
-        }
-      ]
-    },
-    {
-      "type": "file",
-      "name": "kwin_6.3.6-1+deb13u1.dsc",
-      "version": "6.3.6-1+deb13u1",
-      "bom-ref": "kwin_6.3.6-1+deb13u1.dsc",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "d669483d24acc6f4ae93544dc008a864a47223e8278e72351c11c2714e370023"
-        }
-      ]
-    },
-    {
-      "type": "file",
-      "name": "kwin_6.3.6.orig.tar.xz",
-      "version": "6.3.6",
-      "bom-ref": "kwin_6.3.6.orig.tar.xz",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "27f2205f06d58f1d1f480d2a94ae24022c2f95b9c1fdc5a549f8e143713fce12"
-        }
-      ]
-    },
-    {
-      "type": "file",
-      "name": "kwin_6.3.6.orig.tar.xz.asc",
-      "version": "6.3.6",
-      "bom-ref": "kwin_6.3.6.orig.tar.xz.asc",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "d5828ad8ac94bfdf10a7bc8e05a335064d3be3e548cf86fbcb89e645aa4b35eb"
-        }
-      ]
-    },
-    {
-      "type": "file",
-      "name": "mutter_48.7-0+deb13u1.debian.tar.xz",
-      "version": "48.7-0+deb13u1",
-      "bom-ref": "mutter_48.7-0+deb13u1.debian.tar.xz",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "0d39be3958b81b0832dc3eea40f5b3c3d8575cc17ecb8fb98e46bcbaf7b68952"
-        }
-      ]
-    },
-    {
-      "type": "file",
-      "name": "mutter_48.7-0+deb13u1.dsc",
-      "version": "48.7-0+deb13u1",
-      "bom-ref": "mutter_48.7-0+deb13u1.dsc",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "65ccc1a12e1ebe34f17b1d8338ee7692a0b3fce58cce45a62c96e4dacb9223e2"
-        }
-      ]
-    },
-    {
-      "type": "file",
-      "name": "mutter_48.7.orig.tar.xz",
-      "version": "48.7",
-      "bom-ref": "mutter_48.7.orig.tar.xz",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "ec102aa3cbb0e39001206627aca3055314555f70609de5e6c2b7efcd1fa90f20"
-        }
-      ]
     }
   ],
   "dependencies": [
     {
       "ref": "pkg:npm/linux-native-computer-use@0.3.0",
       "dependsOn": [
-        "native-window-control-gnome_0.1~experimental2_amd64.deb",
-        "native-window-control-kde_0.1~experimental2_amd64.deb",
-        "agent-desktop-v1.4.0-x86_64-unknown-linux-gnu.tar.gz",
-        "kwin_6.3.6-1+deb13u1.debian.tar.xz",
-        "kwin_6.3.6-1+deb13u1.dsc",
-        "kwin_6.3.6.orig.tar.xz",
-        "kwin_6.3.6.orig.tar.xz.asc",
-        "mutter_48.7-0+deb13u1.debian.tar.xz",
-        "mutter_48.7-0+deb13u1.dsc",
-        "mutter_48.7.orig.tar.xz"
+        "agent-desktop-v1.4.0-x86_64-unknown-linux-gnu.tar.gz"
       ]
     }
   ]

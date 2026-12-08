@@ -88,10 +88,10 @@ def test_crashing_check_is_contained(monkeypatch):
     def broken():
         raise RuntimeError("kaboom")
 
-    for name in ("check_platform", "check_session", "check_python"):
+    for name in ("check_platform", "check_arch", "check_session", "check_python"):
         monkeypatch.setattr(doctor, name, lambda: Check(name, OK, "stub"))
     for name in ("check_introspection", "check_accessibility", "check_portal", "check_tray", "check_codex",
-                 "check_host"):
+                 "check_host", "check_compositor_build"):
         monkeypatch.setattr(doctor, name, lambda: [])
     monkeypatch.setattr(doctor, "check_compositor", broken)
     checks = doctor.run_checks()
@@ -102,3 +102,24 @@ def test_main_json_exit_code(monkeypatch, capsys):
     monkeypatch.setattr(doctor, "run_checks", lambda prefix=None: [Check("x", FAIL, "bad")])
     assert doctor.main(["--json"]) == 1
     assert '"status": "fail"' in capsys.readouterr().out
+
+
+def test_arch_reported_for_agent_commands():
+    amd = doctor.check_arch("x86_64")
+    assert amd.status == OK and "x86_64" in amd.detail and "bundled" in amd.detail
+    arm = doctor.check_arch("aarch64")
+    assert arm.status == OK and "aarch64" in arm.detail and "download" in arm.detail
+    other = doctor.check_arch("riscv64")
+    assert other.status == FAIL and "riscv64" in other.detail
+
+
+def test_compositor_build_availability(root):
+    from desktop_control import compositor_assets as ca
+
+    manifest = root / "integrations/release/compositor-manifest.json"
+    found = doctor.check_compositor_build(manifest, ca.Host("debian", "13", "amd64"))
+    assert found.status == OK and "debian-13-gnome-amd64" in found.detail
+    missing = doctor.check_compositor_build(manifest, ca.Host("debian", "13", "arm64"))
+    assert missing.status == INFO and "arm64" in missing.detail
+    broken = doctor.check_compositor_build(root / "nope.json", ca.Host("debian", "13", "amd64"))
+    assert broken.status == WARN

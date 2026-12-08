@@ -2,7 +2,8 @@
 # Pack only the checked release kit and the npm CLI.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-release=native-wayland-debian13-amd64-experimental2
+release=linux-native-computer-use-kit
+limit=$((6 * 1024 * 1024))
 (cd "$root/dist" && sha256sum --check --quiet "$release.tar.gz.sha256")
 mkdir -p "$root/build"
 stage=$(mktemp -d "$root/build/npm-release.XXXXXXXX")
@@ -13,4 +14,15 @@ mkdir "$stage/kit"
 tar -xzf "$root/dist/$release.tar.gz" -C "$stage/kit" --strip-components=1
 (cd "$stage/kit" && sha256sum --check --quiet SHA256SUMS)
 cmp "$stage/bom.cdx.json" "$stage/kit/bom.cdx.json"
-(cd "$stage" && npm pack --ignore-scripts --silent --pack-destination "$root/dist")
+# Compositor packages and sources are GitHub Release assets now, never npm payload.
+for folder in packages source; do
+    test ! -e "$stage/kit/$folder" || { echo "kit/$folder must not ship in the npm package" >&2; exit 1; }
+done
+if find "$stage" \( -name '*.deb' -o -name '*.rpm' -o -name '*.dsc' \) | grep -q .; then
+    echo "Compositor packages or sources found in the npm payload" >&2
+    exit 1
+fi
+tarball=$(cd "$stage" && npm pack --ignore-scripts --silent --pack-destination "$root/dist")
+size=$(wc -c < "$root/dist/$tarball")
+echo "$root/dist/$tarball: $size bytes"
+test "$size" -le "$limit" || { echo "npm tarball exceeds $limit bytes" >&2; exit 1; }
