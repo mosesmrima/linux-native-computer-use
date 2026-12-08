@@ -92,10 +92,47 @@ def rescale_png(png: bytes, *, max_width: int | None) -> tuple[bytes, int, int]:
     return _pixbuf_to_png(loader.get_pixbuf(), max_width)
 
 
+def crop_to_content(rgba: bytes, width: int, height: int) -> tuple[bytes, int, int]:
+    """Trim fully transparent margins (alpha 0) from an RGBA frame.
+
+    Without the native helper's crop metadata, GNOME's window cast is a monitor-sized buffer holding
+    the window (and its shadow) surrounded by transparent pixels; this keeps the visible part.
+    """
+    if width <= 0 or height <= 0 or len(rgba) < width * height * 4:
+        raise ValueError(f"RGBA buffer does not match its size {width}x{height}")
+    alpha = rgba[3:width * height * 4:4]
+    top = left = None
+    bottom = right = -1
+    for y in range(height):
+        row = alpha[y * width:(y + 1) * width]
+        visible = row.lstrip(b"\0")
+        if not visible:
+            continue
+        first, last = width - len(visible), len(row.rstrip(b"\0")) - 1
+        top = y if top is None else top
+        bottom = y
+        left = first if left is None else min(left, first)
+        right = max(right, last)
+    if top is None or left is None:
+        raise RuntimeError("The shared window produced a frame with no visible pixels (is it minimized or "
+                           "hidden?)")
+    if (left, top, right, bottom) == (0, 0, width - 1, height - 1):
+        return rgba, width, height
+    stride, span = width * 4, (right - left + 1) * 4
+    rows = (rgba[y * stride + left * 4:y * stride + left * 4 + span] for y in range(top, bottom + 1))
+    return b"".join(rows), right - left + 1, bottom - top + 1
+
+
 def _capture_png(session: Any, stream: Any) -> tuple[bytes, tuple[int, int]]:
     from .capture import capture_png
 
     return capture_png(session, stream)
+
+
+def _capture_rgba(session: Any, stream: Any) -> tuple[bytes, tuple[int, int]]:
+    from .capture import capture_image
+
+    return capture_image(session, stream, encoding="rgba")
 
 
 class PortalCapture:
@@ -107,8 +144,9 @@ class PortalCapture:
     """
 
     def __init__(self, portal_factory: Callable[[], Any] = DesktopPortal,
-                 capture: Callable[[Any, Any], tuple[bytes, tuple[int, int]]] = _capture_png):
-        self.portal_factory, self.capture = portal_factory, capture
+                 capture: Callable[[Any, Any], tuple[bytes, tuple[int, int]]] = _capture_png,
+                 capture_raw: Callable[[Any, Any], tuple[bytes, tuple[int, int]]] = _capture_rgba):
+        self.portal_factory, self.capture, self.capture_raw = portal_factory, capture, capture_raw
         self.session: Any = None
         self.restore_token: str | None = None
         self.declined = False
@@ -143,9 +181,12 @@ class PortalCapture:
             except RuntimeError as error:
                 if HELPER_MISSING not in str(error):
                     raise
-                # Without the native crop helper, read the plain frame (it may carry a little padding).
+                # Without the native crop helper, read the plain (monitor-sized) frame and trim it.
                 node, metadata = stream
-                return self.capture(session, (node, {k: v for k, v in metadata.items() if k != "source_type"}))
+                plain = (node, {k: v for k, v in metadata.items() if k != "source_type"})
+                rgba, (width, height) = self.capture_raw(session, plain)
+                png, width, height = encode_png(*crop_to_content(rgba, width, height))
+                return png, (width, height)
         except (PortalError, RuntimeError, OSError) as error:
             raise SessionError(str(error)) from error
 

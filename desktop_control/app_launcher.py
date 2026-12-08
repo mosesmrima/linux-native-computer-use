@@ -218,11 +218,18 @@ def sanitized_environment(env: Mapping[str, str]) -> dict[str, str]:
     return clean
 
 
+# Host-internal settings this process and its window session still need (the installed linux-window
+# points DESKTOP_CONTROL_AGENT_DESKTOP at the bundled binary). The launched app never gets them:
+# launch_context() unsets them.
+_HOST_NAMES = ("DESKTOP_CONTROL_AGENT_DESKTOP",)
+
+
 def use_sanitized_environment() -> None:
     """Replace this short-lived process's environment before any lookup, launch or session start."""
     clean = sanitized_environment(os.environ)
+    kept = {name: os.environ[name] for name in _HOST_NAMES if name in os.environ}
     os.environ.clear()
-    os.environ.update(clean)
+    os.environ.update({**clean, **kept})
 
 
 def launch_context() -> Any:
